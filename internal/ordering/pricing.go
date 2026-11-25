@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/aswineetripathy/cronphi/internal/billing"
+	"github.com/aswineetripathy/cronphi/internal/billing/calc"
 	"github.com/aswineetripathy/cronphi/internal/menu"
 	"github.com/aswineetripathy/cronphi/internal/platform/db"
 	"github.com/aswineetripathy/cronphi/internal/platform/db/dbgen"
@@ -161,7 +161,7 @@ func priceCart(ctx context.Context, q *dbgen.Queries, outletID uuid.UUID, lines 
 			pl.Modifiers = append(pl.Modifiers, PricedModifier{ModifierID: m.ID, Name: m.Name, PriceDelta: m.PriceDelta})
 			deltas += m.PriceDelta
 		}
-		pl.LineTotal = billing.LineTotal(pl.UnitPrice, deltas, pl.Qty)
+		pl.LineTotal = calc.LineTotal(pl.UnitPrice, deltas, pl.Qty)
 		priced = append(priced, pl)
 	}
 	return priced, problems, nil

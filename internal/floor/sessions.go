@@ -752,6 +752,21 @@ func (s *Service) SetAllergies(ctx context.Context, outletID, sessionID uuid.UUI
 			events.StaffTopic(outletID), events.KitchenTopic(outletID), events.SessionTopic(sessionID)); err != nil {
 			return err
 		}
+		// Declared after rounds were sent: open tickets carry the new text as NEW ALLERGY and need a
+		// fresh acknowledgement before cooking continues (10.5).
+		if text != "" {
+			reflagged, err := q.ReflagSessionAllergies(ctx, dbgen.ReflagSessionAllergiesParams{SessionID: sessionID, Allergies: raw})
+			if err != nil {
+				return err
+			}
+			if len(reflagged) > 0 {
+				if err := events.Emit(ctx, q, outletID, "order.allergy_changed",
+					map[string]any{"session_id": sessionID, "order_ids": reflagged, "allergies": text},
+					events.StaffTopic(outletID), events.KitchenTopic(outletID)); err != nil {
+					return err
+				}
+			}
+		}
 		// Allergy text is health data: the audit records that it changed, not what it says.
 		return audit.Record(ctx, q, audit.Entry{OutletID: outletID, Action: "session.allergies_updated", Entity: "table_session", EntityID: sessionID,
 			After: map[string]any{"declared": text != ""}})

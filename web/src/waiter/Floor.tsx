@@ -3,8 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { ApiError, errorMessage } from "../api/client";
 import type { ActionItem, FloorSnapshot, SeatRequest, SessionView, TableTile } from "../api/types";
 import { ErrorAlert, Modal, since, timeOf, useNow } from "../components/ui";
-import { alertTone } from "../lib/alert";
-import { useDebounced, useLive } from "../live/useLive";
+import { useDebounced } from "../live/useLive";
+import { useStaffEvents } from "./live";
 import { waiterApi } from "./api";
 import { useAuth } from "./auth";
 
@@ -41,19 +41,12 @@ export function Floor() {
   useEffect(() => void load(), [load]);
   const reload = useDebounced(load, 200);
 
-  const live = useLive({
-    enabled: snap !== null,
-    protocolAuth: auth.protocolAuth,
-    poll: api.poll,
-    since: snap?.seq ?? null,
-    onEvent: (e) => {
-      if (e.type === "seat_request.created") alertTone("info");
-      if (e.type === "session.pin_locked" || (e.type === "session.pin_regenerated" && e.data.automatic)) alertTone("urgent");
-      reload();
-    },
-    onResync: reload,
-    onAuthExpired: auth.refresh,
-  });
+  const liveStatus = useStaffEvents(reload, reload);
+  // Kitchen presence and elapsed times have no events of their own: refresh every 30 s.
+  useEffect(() => {
+    const t = setInterval(reload, 30_000);
+    return () => clearInterval(t);
+  }, [reload]);
 
   /** Runs a floor action; a conflict (W-13) shows its message and refreshes the floor. */
   const act = async (fn: () => Promise<void>) => {
@@ -99,7 +92,7 @@ export function Floor() {
 
   return (
     <>
-      {live.status !== "live" && (
+      {liveStatus !== "live" && (
         <div className="banner-offline" role="status">
           Reconnecting… showing data from {loadedAt ? timeOf(new Date(loadedAt).toISOString()) : "—"}
           {loadedAt ? ` (${Math.round((now - loadedAt) / 1000)} s ago)` : ""}
@@ -107,6 +100,12 @@ export function Floor() {
       )}
       <main className="page wide stack">
         <ErrorAlert error={error} />
+        {!snap.kitchen.online && (
+          <div className="alert alert-danger" role="alert">
+            <strong>Kitchen screen offline</strong>
+            {snap.kitchen.last_seen ? ` since ${timeOf(snap.kitchen.last_seen)}` : ""} — orders may not be seen. Read new orders to the kitchen.
+          </div>
+        )}
         <section aria-labelledby="needs" className="stack">
           <h2 id="needs">Needs action ({snap.needs_action.length})</h2>
           {snap.needs_action.length === 0 && <p className="muted">Nothing waiting.</p>}
@@ -122,6 +121,7 @@ export function Floor() {
                 onReject={(r) => setDialog({ kind: "reject", req: r })}
                 onMove={(r) => setDialog({ kind: "move", req: r })}
                 onOpen={(sid) => nav(`/waiter/sessions/${sid}`)}
+                sessionOfTable={(tid) => tileById.get(tid)?.session?.id}
               />
             ))}
           </ul>
@@ -151,6 +151,7 @@ export function Floor() {
                     {t.session?.has_allergies && <strong> · ALLERGY</strong>}
                   </div>
                   <div className="badges">
+                    {t.badges.ready_items > 0 && <span className="badge">{t.badges.ready_items} ready</span>}
                     {t.badges.seat_requests > 0 && <span className="badge badge-info">{t.badges.seat_requests} request</span>}
                     {t.badges.pin_lockouts > 0 && <span className="badge">PIN lock</span>}
                     {t.badges.pending_pin_orders > 0 && <span className="badge badge-warn">waiting PIN</span>}
@@ -270,6 +271,7 @@ function ActionRow(props: {
   onReject: (r: SeatRequest) => void;
   onMove: (r: SeatRequest) => void;
   onOpen: (sessionId: string) => void;
+  sessionOfTable: (tableId: string) => string | undefined;
 }) {
   const { action: a, request: r } = props;
   const wait = since(a.since, props.now);
@@ -297,8 +299,15 @@ function ActionRow(props: {
       </li>
     );
   }
-  const text =
-    a.kind === "pin_lockout" ? "Phone locked after wrong PINs" : a.kind === "pending_pin" ? "Order waiting for the PIN" : "Bill requested";
+  const text = {
+    items_ready: "Food ready to serve",
+    pin_lockout: "Phone locked after wrong PINs",
+    pending_pin: "Order waiting for the PIN",
+    bill_requested: "Bill requested",
+    open_after_closing: "Still open after closing time",
+    seat_request: "Seat request",
+  }[a.kind];
+  const sessionId = a.session_id ?? (a.kind === "items_ready" ? props.sessionOfTable(a.table_id) : undefined);
   return (
     <li className="spread">
       <div>
@@ -307,7 +316,7 @@ function ActionRow(props: {
         </strong>
         <div className="small">{wait} ago</div>
       </div>
-      {a.session_id && <button onClick={() => props.onOpen(a.session_id!)}>Open table</button>}
+      {sessionId && <button onClick={() => props.onOpen(sessionId)}>Open table</button>}
     </li>
   );
 }

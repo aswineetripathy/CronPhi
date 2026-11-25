@@ -36,3 +36,4 @@ export const clearStoredSession = () => localStorage.removeItem(SESSION);
 /** C-20: the allergy question is asked once per device per session before the first order. */
 export const allergyAsked = (sessionId: string) => localStorage.getItem(ALLERGY_ASKED + sessionId) === "1";
 export const markAllergyAsked = (sessionId: string) => localStorage.setItem(ALLERGY_ASKED + sessionId, "1");
+export const clearAllergyAsked = (sessionId: string) => localStorage.removeItem(ALLERGY_ASKED + sessionId);

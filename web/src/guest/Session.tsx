@@ -2,12 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { Link, NavLink, Outlet, useParams } from "react-router-dom";
 import { ApiError, errorMessage } from "../api/client";
 import type { GuestSession, Menu } from "../api/types";
-import { ErrorAlert } from "../components/ui";
+import { BillView, ErrorAlert } from "../components/ui";
 import { type Cart, emptyCart } from "../lib/cart";
-import { clearStoredSession, setStoredSession } from "../lib/device";
+import { clearAllergyAsked, clearStoredSession, setStoredSession } from "../lib/device";
+import { downloadFile } from "../lib/download";
 import { kvDelete, kvGet, kvSet } from "../lib/kv";
 import { useDebounced, useLive } from "../live/useLive";
-import { guest, guestProtocolAuth } from "./api";
+import { guest, guestHeader, guestProtocolAuth } from "./api";
+import type { BillDoc } from "../api/types";
 
 interface SessionCtx {
   sessionId: string;
@@ -35,7 +37,7 @@ export function SessionShell() {
   const [data, setData] = useState<GuestSession | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [cart, setCartState] = useState<Cart>(emptyCart);
-  const [ended, setEnded] = useState(false);
+  const [ended, setEnded] = useState<null | "closed" | "gone">(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadSession = useCallback(async () => {
@@ -44,11 +46,11 @@ export function SessionShell() {
       setData(s);
       setError(null);
       setStoredSession({ id: s.session.id, table_number: s.session.table_number });
-      if (s.session.status === "closed") setEnded(true);
+      if (s.session.status === "closed") setEnded("closed");
     } catch (e) {
       if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
         clearStoredSession();
-        setEnded(true);
+        setEnded("gone");
       } else setError(errorMessage(e));
     }
   }, [sessionId]);
@@ -78,7 +80,7 @@ export function SessionShell() {
   const reloadSession = useDebounced(loadSession, 200);
   const reloadMenu = useDebounced(loadMenu, 200);
   const live = useLive({
-    enabled: !ended,
+    enabled: ended === null,
     protocolAuth: guestProtocolAuth,
     poll: guest.poll,
     since: null,
@@ -97,7 +99,8 @@ export function SessionShell() {
     [sessionId, data, menu, cart, setCart, reloadSession],
   );
 
-  if (ended) {
+  if (ended === "closed") return <ThankYou sessionId={sessionId} />;
+  if (ended === "gone") {
     return (
       <main className="page stack">
         <h1>Thank you!</h1>
@@ -138,5 +141,49 @@ export function SessionShell() {
         <NavLink to={`/s/${sessionId}/bill`}>Bill</NavLink>
       </nav>
     </Ctx.Provider>
+  );
+}
+
+/** C-43: after closing, the final bill (downloadable as PDF), and this phone forgets the table. */
+function ThankYou({ sessionId }: { sessionId: string }) {
+  const [doc, setDoc] = useState<BillDoc | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    guest
+      .finalBill(sessionId)
+      .then(setDoc)
+      .catch((e) => setError(errorMessage(e)))
+      .finally(() => {
+        // Clear local data for the closed session: cart, the remembered table, the allergy prompt flag.
+        void kvDelete(cartKey(sessionId));
+        clearStoredSession();
+        clearAllergyAsked(sessionId);
+      });
+  }, [sessionId]);
+  const download = () =>
+    void downloadFile(`/api/v1/guest/sessions/${sessionId}/bill.pdf`, guestHeader(), `bill-${doc?.number?.replace("/", "-") ?? "final"}.pdf`).catch((e) =>
+      setError(errorMessage(e)),
+    );
+  return (
+    <main className="page stack">
+      <h1>Thank you!</h1>
+      <p>Your table’s bill is closed. We hope to see you again.</p>
+      <ErrorAlert error={error} />
+      {doc && (
+        <>
+          <div className="spread">
+            <h2>Bill {doc.number}</h2>
+            <span className="muted">Table {doc.table}</span>
+          </div>
+          <BillView bill={doc.bill} />
+          <button className="btn-primary btn-block" onClick={download}>
+            Download bill (PDF)
+          </button>
+        </>
+      )}
+      <Link className="btn btn-block" to="/">
+        Done
+      </Link>
+    </main>
   );
 }

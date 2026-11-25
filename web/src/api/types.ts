@@ -246,16 +246,91 @@ export interface GuestSession {
   my_pending: Order[];
 }
 
+export interface Payment {
+  id: UUID;
+  method: PaymentMethod;
+  amount: number;
+  reference: string;
+  at: string;
+}
+
+export type PaymentMethod = "cash" | "card" | "upi" | "other";
+
 export interface StaffSession {
   session: SessionView;
   rounds: Order[];
   waiting_for_pin: Order[];
   bill: Bill;
+  payments: Payment[];
+  /** Set once the session is closed. */
+  bill_number: string | null;
+}
+
+/** The bill as printed / frozen at closing. */
+export interface BillDoc {
+  number?: string;
+  final: boolean;
+  outlet_name: string;
+  gstin: string;
+  table: string;
+  party_size: number;
+  opened_at: string;
+  closed_at?: string;
+  bill: Bill;
+  payments: Payment[];
+  unpaid: boolean;
+  close_reason?: string;
+}
+
+export interface Manager {
+  id: UUID;
+  name: string;
+}
+
+// ---------------------------------------------------------------- kitchen display
+
+export interface KdsItem {
+  id: UUID;
+  qty: number;
+  name: string;
+  modifiers: string[];
+  note: string;
+  status: ItemStatus;
+  prep_minutes: number;
+  void_reason?: string | null;
+  voided_at?: string | null;
+  recalled_at?: string | null;
+}
+
+export interface Ticket {
+  order_id: UUID;
+  session_id: UUID;
+  table_number: string;
+  round_no: number;
+  party_size: number;
+  add_on: boolean;
+  follows_order_id: UUID | null;
+  confirmed_at: string;
+  column: "new" | "preparing" | "done" | "voided";
+  done_at: string | null;
+  target_minutes: number;
+  allergies: string | null;
+  needs_ack: boolean;
+  new_allergy: boolean;
+  allergy_ack_at: string | null;
+  items: KdsItem[];
+}
+
+export interface Board {
+  seq: number;
+  generated_at: string;
+  tickets: Ticket[];
 }
 
 // ---------------------------------------------------------------- waiter floor
 
 export interface Badges {
+  ready_items: number;
   seat_requests: number;
   pin_lockouts: number;
   pending_pin_orders: number;
@@ -281,7 +356,7 @@ export interface TableTile {
 }
 
 export interface ActionItem {
-  kind: "seat_request" | "pin_lockout" | "pending_pin" | "bill_requested";
+  kind: "seat_request" | "items_ready" | "pin_lockout" | "pending_pin" | "bill_requested" | "open_after_closing";
   id: UUID;
   table_id: UUID;
   table_number: string;
@@ -296,6 +371,7 @@ export interface FloorSnapshot {
   areas: { id: UUID; name: string; tables: TableTile[] }[];
   needs_action: ActionItem[];
   seat_requests: SeatRequest[];
+  kitchen: { online: boolean; last_seen: string | null };
 }
 
 export interface StaffLogin {
