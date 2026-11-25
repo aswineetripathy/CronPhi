@@ -5,16 +5,24 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/aswineetripathy/cronphi/internal/platform/httpx"
 	"github.com/aswineetripathy/cronphi/internal/platform/identity"
+	"github.com/aswineetripathy/cronphi/internal/platform/ratelimit"
 )
 
-type Handlers struct{ svc *Service }
+type Handlers struct {
+	svc                  *Service
+	seatRequestsByDevice *ratelimit.Limiter
+}
 
-func NewHandlers(s *Service) *Handlers { return &Handlers{svc: s} }
+func NewHandlers(s *Service) *Handlers {
+	// 10.2: 10 seat requests per device per hour.
+	return &Handlers{svc: s, seatRequestsByDevice: ratelimit.New(10, time.Hour)}
+}
 
 func (h *Handlers) Register(mux *http.ServeMux) {
 	admin := identity.Admin()
@@ -236,4 +244,223 @@ func safeName(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// ---------------------------------------------------------------- phase 1: guests
+
+// RegisterFloor adds the guest seating and waiter floor routes.
+func (h *Handlers) RegisterFloor(mux *http.ServeMux) {
+	guest := identity.Guest()
+	// Waiters and managers run the floor (managers can do everything a waiter can).
+	floorStaff := identity.Staff(identity.RoleWaiter, identity.RoleManager)
+
+	mux.Handle("GET /api/v1/guest/tables", identity.Guard(guest, h.guestTables))
+	mux.Handle("POST /api/v1/guest/seat-requests", identity.Guard(guest, h.createSeatRequest))
+	mux.Handle("GET /api/v1/guest/seat-requests/{id}", identity.Guard(guest, h.getSeatRequest))
+	mux.Handle("POST /api/v1/guest/sessions/{id}/join", identity.Guard(guest, h.join))
+	mux.Handle("PUT /api/v1/guest/sessions/{id}/allergies", identity.Guard(guest, h.setAllergies))
+
+	mux.Handle("GET /api/v1/staff/floor", identity.Guard(floorStaff, h.floor))
+	mux.Handle("POST /api/v1/staff/seat-requests/{id}/confirm", identity.Guard(floorStaff, h.confirmSeatRequest))
+	mux.Handle("POST /api/v1/staff/seat-requests/{id}/reject", identity.Guard(floorStaff, h.rejectSeatRequest))
+	mux.Handle("POST /api/v1/staff/seat-requests/{id}/move", identity.Guard(floorStaff, h.moveSeatRequest))
+	mux.Handle("PATCH /api/v1/staff/tables/{id}/state", identity.Guard(floorStaff, h.changeState))
+	mux.Handle("POST /api/v1/staff/sessions/{id}/pin/regenerate", identity.Guard(floorStaff, h.regeneratePIN))
+	mux.Handle("POST /api/v1/staff/sessions/{id}/devices/{device_id}/unlock", identity.Guard(floorStaff, h.unlockDevice))
+	mux.Handle("POST /api/v1/staff/sessions/{id}/devices/{device_id}/remove", identity.Guard(floorStaff, h.removeDevice))
+	mux.Handle("PUT /api/v1/staff/sessions/{id}/allergies", identity.Guard(floorStaff, h.setAllergies))
+}
+
+func deviceID(r *http.Request) uuid.UUID { return identity.FromContext(r.Context()).DeviceID }
+
+func (h *Handlers) guestTables(w http.ResponseWriter, r *http.Request) error {
+	out, err := h.svc.GuestTables(r.Context(), outletID(r))
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"areas": out})
+	return nil
+}
+
+func (h *Handlers) createSeatRequest(w http.ResponseWriter, r *http.Request) error {
+	if ok, retry := h.seatRequestsByDevice.Allow(deviceID(r).String()); !ok {
+		return httpx.TooManyRequests(retry)
+	}
+	var in SeatRequestInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	out, err := h.svc.CreateSeatRequest(r.Context(), outletID(r), deviceID(r), in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusCreated, out)
+	return nil
+}
+
+func (h *Handlers) getSeatRequest(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	out, err := h.svc.GetSeatRequestForDevice(r.Context(), outletID(r), deviceID(r), id)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) join(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	out, err := h.svc.Join(r.Context(), outletID(r), deviceID(r), id)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) setAllergies(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in AllergiesInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	out, err := h.svc.SetAllergies(r.Context(), outletID(r), id, in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// ---------------------------------------------------------------- phase 1: waiters
+
+func (h *Handlers) floor(w http.ResponseWriter, r *http.Request) error {
+	out, err := h.svc.Floor(r.Context(), outletID(r))
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) confirmSeatRequest(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in ConfirmInput
+	if err := httpx.DecodeOptional(r, &in); err != nil {
+		return err
+	}
+	out, err := h.svc.ConfirmSeatRequest(r.Context(), outletID(r), id, in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) rejectSeatRequest(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in RejectInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	out, err := h.svc.RejectSeatRequest(r.Context(), outletID(r), id, in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) moveSeatRequest(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in MoveInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	out, err := h.svc.MoveSeatRequest(r.Context(), outletID(r), id, in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) changeState(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in StateInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	out, err := h.svc.ChangeState(r.Context(), outletID(r), id, in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) regeneratePIN(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	out, err := h.svc.RegeneratePIN(r.Context(), outletID(r), id)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) unlockDevice(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	dev, err := httpx.PathUUID(r, "device_id")
+	if err != nil {
+		return err
+	}
+	if err := h.svc.UnlockDevice(r.Context(), outletID(r), id, dev); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *Handlers) removeDevice(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	dev, err := httpx.PathUUID(r, "device_id")
+	if err != nil {
+		return err
+	}
+	if err := h.svc.RemoveDevice(r.Context(), outletID(r), id, dev); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }

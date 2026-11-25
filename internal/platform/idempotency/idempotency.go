@@ -51,13 +51,15 @@ func (r *recorder) Write(b []byte) (int, error) {
 	return r.ResponseWriter.Write(b)
 }
 
-// Middleware must run after authentication (it scopes keys to the principal).
-func Middleware(d *db.DB) func(http.Handler) http.Handler {
+// Middleware must run after authentication (it scopes keys to the principal). skip names requests
+// whose handler enforces the key itself inside its own transaction (placing orders), where the
+// generic replay would be wrong: the PIN retry of a pending order reuses the key with a new body.
+func Middleware(d *db.DB, skip func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			key := r.Header.Get(Header)
 			p := identity.FromContext(r.Context())
-			if r.Method != http.MethodPost || key == "" || p == nil {
+			if r.Method != http.MethodPost || key == "" || p == nil || (skip != nil && skip(r)) {
 				next.ServeHTTP(w, r)
 				return
 			}

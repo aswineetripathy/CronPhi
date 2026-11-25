@@ -24,6 +24,14 @@ func GuestsTopic(outletID uuid.UUID) string   { return "outlet:" + outletID.Stri
 func SessionTopic(sessionID uuid.UUID) string { return "session:" + sessionID.String() }
 func SeatRequestTopic(id uuid.UUID) string    { return "seatreq:" + id.String() }
 
+// DeviceTopic reaches one guest device: its seat requests, its orders waiting for the PIN,
+// lockouts, and "subscriptions.changed" when it is verified for or removed from a session.
+func DeviceTopic(guestDeviceID uuid.UUID) string { return "device:" + guestDeviceID.String() }
+
+// SubscriptionsChanged tells a guest connection to reconnect (with since) so its topic set is
+// recomputed, e.g. it now receives session:{id} after entering the PIN.
+const SubscriptionsChanged = "subscriptions.changed"
+
 // Event is one delivered outbox row.
 type Event struct {
 	Seq       int64           `json:"seq"`

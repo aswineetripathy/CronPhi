@@ -16,6 +16,7 @@ import (
 	neturl "net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,12 +43,12 @@ func setup(t *testing.T) *env {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	d, err := db.Open(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
+	t.Cleanup(cancel) // cleanups run in reverse: stop the tailer before closing the pool
 	if _, err := d.Pool.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +179,15 @@ type wsClient struct {
 	t    *testing.T
 	conn *websocket.Conn
 	msgs chan map[string]any
+
+	mu  sync.Mutex
+	raw []string // every frame received, for "never saw X" assertions
+}
+
+func (w *wsClient) rawLog() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return strings.Join(w.raw, "\n")
 }
 
 func (e *env) ws(authz string, query string, viaSubprotocol bool) *wsClient {
@@ -207,6 +217,9 @@ func (e *env) ws(authz string, query string, viaSubprotocol bool) *wsClient {
 			if err != nil {
 				return
 			}
+			w.mu.Lock()
+			w.raw = append(w.raw, string(b))
+			w.mu.Unlock()
 			var m map[string]any
 			_ = json.Unmarshal(b, &m)
 			w.msgs <- m

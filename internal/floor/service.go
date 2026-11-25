@@ -1,6 +1,5 @@
 // Package floor owns areas, dining tables and their QR codes, table state, seat requests,
-// table sessions and PINs. Phase 0 covers the admin side (areas, tables, QR codes) and the
-// guest table lookup; table state transitions, seat requests and sessions arrive in phase 1.
+// table sessions, guest device membership and PINs.
 package floor
 
 import (
@@ -23,12 +22,14 @@ import (
 const QRCodeLength = 8
 
 type Service struct {
-	db      *db.DB
-	baseURL string
+	db        *db.DB
+	baseURL   string
+	sealer    *crypto.Sealer // session PINs at rest (AES-GCM)
+	lookupKey []byte         // HMAC key for PIN uniqueness lookups
 }
 
-func NewService(d *db.DB, publicBaseURL string) *Service {
-	return &Service{db: d, baseURL: publicBaseURL}
+func NewService(d *db.DB, publicBaseURL string, sealer *crypto.Sealer, lookupKey []byte) *Service {
+	return &Service{db: d, baseURL: publicBaseURL, sealer: sealer, lookupKey: lookupKey}
 }
 
 // ---------------------------------------------------------------- views & inputs
@@ -433,6 +434,8 @@ type GuestTable struct {
 	Area          string    `json:"area"`
 	State         string    `json:"state"`
 	SessionActive bool      `json:"session_active"`
+	// SessionID lets a guest at a table that already has a session join it (C-05).
+	SessionID *uuid.UUID `json:"session_id"`
 }
 
 func (s *Service) GuestTableByCode(ctx context.Context, outletID uuid.UUID, code string) (GuestTable, error) {
@@ -444,9 +447,13 @@ func (s *Service) GuestTableByCode(ctx context.Context, outletID uuid.UUID, code
 	if t.OutletID != outletID {
 		return GuestTable{}, httpx.NotFound("table")
 	}
-	open, err := q.HasOpenSession(ctx, t.ID)
-	if err != nil {
+	out := GuestTable{ID: t.ID, Number: t.Number, Area: t.AreaName, State: t.State}
+	sess, err := q.GetOpenSessionByTable(ctx, t.ID)
+	switch {
+	case err == nil:
+		out.SessionActive, out.SessionID = true, &sess.ID
+	case !db.IsNotFound(err):
 		return GuestTable{}, err
 	}
-	return GuestTable{ID: t.ID, Number: t.Number, Area: t.AreaName, State: t.State, SessionActive: open}, nil
+	return out, nil
 }

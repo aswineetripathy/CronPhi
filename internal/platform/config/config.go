@@ -28,6 +28,8 @@ type Config struct {
 	RefreshTokenTTL time.Duration
 	ShutdownTimeout time.Duration
 	LogLevel        string
+	// WebDir, when set, is the built web app (web/dist) served at / alongside the API.
+	WebDir string
 }
 
 // Load reads configuration from the environment and validates it.
@@ -39,6 +41,7 @@ func Load() (*Config, error) {
 		DatabaseURL:     os.Getenv("DATABASE_URL"),
 		PublicBaseURL:   strings.TrimRight(getenv("PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
 		LogLevel:        getenv("LOG_LEVEL", "info"),
+		WebDir:          os.Getenv("WEB_DIR"),
 		AccessTokenTTL:  15 * time.Minute,
 		RefreshTokenTTL: 12 * time.Hour,
 		ShutdownTimeout: 20 * time.Second,

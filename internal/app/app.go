@@ -11,11 +11,13 @@ import (
 	"github.com/aswineetripathy/cronphi/internal/events"
 	"github.com/aswineetripathy/cronphi/internal/floor"
 	"github.com/aswineetripathy/cronphi/internal/menu"
+	"github.com/aswineetripathy/cronphi/internal/ordering"
 	"github.com/aswineetripathy/cronphi/internal/platform/config"
 	"github.com/aswineetripathy/cronphi/internal/platform/crypto"
 	"github.com/aswineetripathy/cronphi/internal/platform/db"
 	"github.com/aswineetripathy/cronphi/internal/platform/httpx"
 	"github.com/aswineetripathy/cronphi/internal/platform/idempotency"
+	"github.com/aswineetripathy/cronphi/internal/platform/web"
 )
 
 type App struct {
@@ -27,6 +29,7 @@ type App struct {
 	Admin   *admin.Service
 	Menu    *menu.Service
 	Floor   *floor.Service
+	Orders  *ordering.Service
 	Handler http.Handler
 }
 
@@ -44,7 +47,8 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	})
 	a.Admin = admin.NewService(d, a.Auth)
 	a.Menu = menu.NewService(d)
-	a.Floor = floor.NewService(d, cfg.PublicBaseURL)
+	a.Floor = floor.NewService(d, cfg.PublicBaseURL, sealer, cfg.LookupKey)
+	a.Orders = ordering.NewService(d, a.Floor)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -62,12 +66,22 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	mux.Handle("/", httpx.HandlerFunc(func(http.ResponseWriter, *http.Request) error {
 		return httpx.NotFound("route")
 	}))
+	if cfg.WebDir != "" {
+		wh, err := web.Handler(cfg.WebDir)
+		if err != nil {
+			return nil, err
+		}
+		mux.Handle("GET /", wh) // guest PWA and waiter app; other methods fall through to the JSON 404
+	}
 
 	auth.NewHandlers(a.Auth, d, cfg.CookieSecure).Register(mux)
 	events.NewServer(shutdown, d, a.Hub, a.Auth, cfg.AllowedOrigins).Register(mux)
 	menu.NewHandlers(a.Menu).Register(mux)
-	floor.NewHandlers(a.Floor).Register(mux)
+	fh := floor.NewHandlers(a.Floor)
+	fh.Register(mux)
+	fh.RegisterFloor(mux)
 	admin.NewHandlers(a.Admin).Register(mux)
+	ordering.NewHandlers(a.Orders).Register(mux)
 
 	a.Handler = httpx.Chain(httpx.Routed(mux),
 		httpx.RequestMeta(cfg.TrustProxy),
@@ -75,7 +89,7 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 		httpx.Observe,
 		httpx.SecurityHeaders(cfg.CookieSecure),
 		a.Auth.Middleware,
-		idempotency.Middleware(d),
+		idempotency.Middleware(d, ordering.HandlesOwnIdempotency),
 	)
 	return a, nil
 }
