@@ -1,9 +1,43 @@
 # CronPhi: restaurant & café table ordering
 
 The table-ordering system described in [PRD.md](PRD.md): a Go backend (a modular monolith on
-PostgreSQL) and React front-ends for guests and waiters. Phase 0 (Foundations) and **Phase 1
-(floor and ordering)** are built (PRD §11.1); the kitchen display, billing actions and admin
-console arrive in later phases.
+PostgreSQL) and React front-ends for guests, waiters and the kitchen. Phases 0 (Foundations),
+1 (floor and ordering) and **2 (kitchen and billing)** are built (PRD §11.1). Next is Phase 3
+(hardening); the admin console UI is not built yet (its APIs are).
+
+## Phase 2 status
+
+| Scope (PRD §11.1) | Delivered |
+| --- | --- |
+| Kitchen display (`/kds`) | Columns New / Preparing / Done (last 10 min); ticket with table, round, party, items, options and notes; timer amber at the target prep time, red at 1.5×; red allergy band with **Acknowledge** gating Start/Done (logged); per-item Start/Done and Start all / Done all; ADD-ON tickets linked to the earlier round; VOID struck through for 60 s with an alert; recall of the last 20 done tickets with a reason; sound + flash with per-device volume; screen wake lock; full-width OFFLINE bar, reload on reconnect (K-01..K-10, K-12) |
+| Item status (section 4) | Sent → Preparing → Ready → Served; recall Ready/Served → Preparing; void Sent (waiter) or Preparing/Ready (manager approval: the manager picks their name and types their staff PIN on the same device); every other transition is a 409; a round completes when every item is Served or Voided |
+| Allergies | Every round carries the allergy text; one declared after sending re-flags open tickets as **NEW ALLERGY** needing a fresh acknowledgement (10.5) |
+| Serving | Ready alerts with sound and vibration on any waiter screen; "Food ready to serve" in Needs action; Served per item or Serve all ready (W-02, W-03, W-31) |
+| Payments and closing | Cash / card / UPI / other with reference, partial payments, never more than the balance (W-42); close at balance 0, or by a manager with a reason (walkout → kept as unpaid) (W-43); gapless bill numbers per outlet per financial year (`2026-27/000001`), immutable bill snapshot, table → Empty, PIN dead, phones signed out (8.1) |
+| Bills | Print/download as PDF (running bill, or the tax invoice once closed) (W-41); guest thank-you screen with the final bill and PDF, then the phone forgets the table (C-43) |
+| Edge cases (10.5) | "Kitchen screen offline" on the waiter floor (the KDS heartbeats every 15 s); open sessions listed at closing time, never auto-closed; allergy text purged 90 days after closing (sessions, rounds and bills) |
+
+**Exit criterion:** "Full meal from QR scan to paid bill with add-ons". It's covered by the
+browser test `web/e2e/full-meal.spec.ts`, which runs a guest phone, a waiter tablet and the kitchen
+display together. The steps are: QR scan, seat request, PIN, round 1 with an allergy, allergy
+acknowledgement, Start all, Done all, Serve all ready, an add-on round linked on the KDS, a cash
+plus UPI payment, close, the final bill on the phone, and a PDF download. Behind the UI,
+`internal/app/phase2_test.go` covers every rule (allergy gate, invalid transitions, NEW ALLERGY,
+void approval, the 60 s VOID window, recall, overpayment, close rules, immutability). It also
+checks that bill numbers stay gapless when tables close at the same moment.
+
+Decisions worth knowing:
+- **A payment can't exceed the balance.** Cash change and tips aren't recorded; there's no
+  service charge (8.1 rule 7).
+- **Closing with any non-zero balance needs a manager and a reason.** That includes an overpaid
+  bill, for example after a late void.
+- **Done needs Start first, as the state machine says.** The KDS "Done all" button does both in one
+  tap.
+- **Bills and payments are protected by database triggers.** The only change ever allowed is
+  removing a bill's allergy text after 90 days.
+
+Not in this phase: discounts (W-41, P1; bills already honour them), split bills (W-44), the
+"Request bill" / "Call waiter" buttons (C-42), and the admin console UI.
 
 ## Phase 1 status
 
@@ -15,6 +49,7 @@ the API, so the refresh cookie and WebSocket need no CORS):
 | App | Routes | What it does |
 | --- | --- | --- |
 | Guest PWA | `/t/:code` (QR), `/` (table picker), `/wait/:id`, `/s/:session` | Request or join a table, live "waiting for staff", menu with live 86s, item options and notes, server-priced cart kept in IndexedDB, allergy question, PIN pad, my orders with live status, running bill. Installable; the menu and app shell stay viewable offline, orders never queue offline |
+| Kitchen display | `/kds` (loaded only there) | Set up once with the device token from admin; see Phase 2 |
 | Waiter app | `/waiter` (loaded only by staff) | Phone + PIN or email login; live floor with state colours *and* labels, badges and "Needs action"; confirm / reject / seat elsewhere; reserve, walk-in; table screen with PIN (hide, regenerate), phones (unlock, remove), allergies, rounds, waiting-for-PIN, bill, order on the guest's behalf; 86 toggles; sound + vibration alerts |
 
 `web/src/live/live.ts` is the live-update client every screen uses. It replays from `since`, applies
@@ -104,15 +139,16 @@ database's `public` schema is **dropped and recreated**, so use a dedicated one.
 ```
 cmd/server            serve | migrate up|down|status | bootstrap
 cmd/wsclient          live-event test client (reconnects with ?since=)
-web/                  React apps: guest PWA and waiter app (Vite, TypeScript, Playwright e2e)
+web/                  React apps: guest PWA, waiter app, kitchen display (Vite, TypeScript, Playwright e2e)
 db/migrations         goose migrations (embedded in the binary)
 db/queries            SQL for sqlc → internal/platform/db/dbgen
 internal/auth         login, refresh, logout, device tokens, auth middleware
 internal/admin        settings, staff, devices, bootstrap
 internal/menu         menu CRUD, GET /menu, 86
 internal/floor        areas, tables, QR codes, table state, seat requests, sessions, PINs, floor snapshot
-internal/ordering     cart pricing, placing orders, rounds, session views
-internal/billing      bill computation (pure, unit-tested)
+internal/ordering     cart pricing, placing orders, rounds, item lifecycle (serve, void, recall), session views
+internal/kitchen      KDS ticket board and routes
+internal/billing      payments, closing, bill numbers, snapshots, PDF (arithmetic in billing/calc)
 internal/events       outbox, tailer, hub, /ws, /events
 internal/audit        append-only audit writer
 internal/platform     config, db, crypto, httpx, identity, idempotency, outlet, ratelimit
@@ -156,6 +192,10 @@ response back, with `Idempotent-Replayed: true`.
 | `PATCH /api/v1/staff/tables/{id}/state` (`state`, `version`, `party_size`, `reservation`) | Waiter, manager |
 | `GET /api/v1/staff/sessions/{id}`, `PUT …/allergies`, `POST …/pin/regenerate`, `POST …/devices/{device_id}/unlock` · `/remove` | Waiter, manager |
 | `POST /api/v1/staff/sessions/{id}/orders` (`Idempotency-Key` required) | Waiter, manager |
+| `POST /api/v1/staff/order-items/serve` (`item_ids`), `POST /api/v1/staff/order-items/{id}/void` (`reason`, `approver_id`, `approver_pin`), `GET /api/v1/staff/managers` | Waiter, manager |
+| `POST /api/v1/staff/sessions/{id}/payments` (`method`, `amount`, `reference`), `POST …/close` (`reason`, approval), `GET …/bill`, `GET …/bill.pdf` | Waiter, manager |
+| `GET /api/v1/kds/tickets[?view=recall]`, `POST /api/v1/kds/orders/{id}/ack-allergy`, `POST /api/v1/kds/order-items/status` (`item_ids`, `status`), `POST /api/v1/kds/orders/{id}/recall` (`reason`), `POST /api/v1/kds/heartbeat` | KDS device (or chef login) |
+| `GET /api/v1/guest/sessions/{id}/bill`, `GET …/bill.pdf` (after closing) | Guest who was at the table |
 | `GET /ws?since=<seq>`, `GET /api/v1/events?since=<seq>` | Staff, KDS, guest |
 | `GET /healthz`, `GET /readyz`; Prometheus on `METRICS_ADDR` | — |
 
@@ -219,6 +259,10 @@ Event types so far:
 | `order.confirmed` (full order with items, modifiers, notes, allergies, `add_on`) | staff, kitchen, session |
 | `bill.updated` (totals) | staff, session |
 | `subscriptions.changed` | device |
+| `order_item.status_changed` (`ready` names the items, for the waiter alert), `order_item.voided`, `order.recalled`, `order.completed` | staff, kitchen, session |
+| `order.allergy_acknowledged`, `order.allergy_changed` | staff, kitchen |
+| `payment.recorded` | staff, session |
+| `session.closed` (bill number, total) | staff, kitchen, session, device |
 
 Clients store the highest `seq` they have applied, ignore anything at or below it, and reconnect
 with `?since=<seq>` after any close.

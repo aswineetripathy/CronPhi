@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/aswineetripathy/cronphi/internal/billing"
+	"github.com/aswineetripathy/cronphi/internal/billing/calc"
 	"github.com/aswineetripathy/cronphi/internal/floor"
 	"github.com/aswineetripathy/cronphi/internal/platform/db/dbgen"
 	"github.com/aswineetripathy/cronphi/internal/platform/outlet"
@@ -63,7 +63,7 @@ type sessionData struct {
 	taxNames  map[uuid.UUID]string
 	discounts []dbgen.Discount
 	paid      int64
-	rounding  billing.Rounding
+	rounding  calc.Rounding
 }
 
 func loadSessionData(ctx context.Context, q *dbgen.Queries, outletID, sessionID uuid.UUID) (*sessionData, error) {
@@ -114,11 +114,11 @@ func loadSessionData(ctx context.Context, q *dbgen.Queries, outletID, sessionID 
 	return d, nil
 }
 
-func roundingOf(st outlet.Settings) billing.Rounding {
-	if st.Rounding == string(billing.RoundNone) {
-		return billing.RoundNone
+func roundingOf(st outlet.Settings) calc.Rounding {
+	if st.Rounding == string(calc.RoundNone) {
+		return calc.RoundNone
 	}
-	return billing.RoundNearestRupee
+	return calc.RoundNearestRupee
 }
 
 func billed(status string) bool { return status == "confirmed" || status == "completed" }
@@ -156,7 +156,7 @@ func (d *sessionData) orderView(o dbgen.Order) OrderView {
 			deltas += m.PriceDelta
 		}
 		if it.Status != "voided" {
-			iv.LineTotal = billing.LineTotal(it.UnitPrice, deltas, it.Qty)
+			iv.LineTotal = calc.LineTotal(it.UnitPrice, deltas, it.Qty)
 		}
 		v.Items = append(v.Items, iv)
 	}
@@ -164,8 +164,8 @@ func (d *sessionData) orderView(o dbgen.Order) OrderView {
 }
 
 // bill computes the running bill from confirmed rounds only (8.1 rule 1).
-func (d *sessionData) bill() billing.Bill {
-	var lines []billing.Line
+func (d *sessionData) bill() calc.Bill {
+	var lines []calc.Line
 	for _, o := range d.orders {
 		if !billed(o.Status) {
 			continue
@@ -175,7 +175,7 @@ func (d *sessionData) bill() billing.Bill {
 			round = *o.RoundNo
 		}
 		for _, it := range d.items[o.ID] {
-			l := billing.Line{OrderItemID: it.ID, RoundNo: round, Name: it.NameSnapshot, Qty: it.Qty, UnitPrice: it.UnitPrice,
+			l := calc.Line{OrderItemID: it.ID, RoundNo: round, Name: it.NameSnapshot, Qty: it.Qty, UnitPrice: it.UnitPrice,
 				TaxClassID: it.TaxClassID, TaxClass: d.taxNames[it.TaxClassID], TaxRateBP: it.TaxRateBp, Voided: it.Status == "voided"}
 			if it.VoidReason != nil {
 				l.VoidReason = *it.VoidReason
@@ -187,11 +187,11 @@ func (d *sessionData) bill() billing.Bill {
 			lines = append(lines, l)
 		}
 	}
-	ds := make([]billing.Discount, len(d.discounts))
+	ds := make([]calc.Discount, len(d.discounts))
 	for i, x := range d.discounts {
-		ds[i] = billing.Discount{Kind: x.Kind, Value: x.Value, Reason: x.Reason}
+		ds[i] = calc.Discount{Kind: x.Kind, Value: x.Value, Reason: x.Reason}
 	}
-	return billing.Compute(lines, ds, d.paid, d.rounding)
+	return calc.Compute(lines, ds, d.paid, d.rounding)
 }
 
 // rounds returns confirmed/completed orders oldest round first, and pending/expired ones separately.
@@ -229,7 +229,7 @@ type BillTotals struct {
 	Balance       int64     `json:"balance"`
 }
 
-func totals(sessionID uuid.UUID, b billing.Bill) BillTotals {
+func totals(sessionID uuid.UUID, b calc.Bill) BillTotals {
 	return BillTotals{SessionID: sessionID, Subtotal: b.Subtotal, DiscountTotal: b.DiscountTotal, TaxTotal: b.TaxTotal,
 		RoundOff: b.RoundOff, GrandTotal: b.GrandTotal, Paid: b.Paid, Balance: b.Balance}
 }

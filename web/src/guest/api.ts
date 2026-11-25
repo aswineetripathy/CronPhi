@@ -1,5 +1,6 @@
 import { createClient } from "../api/client";
 import type {
+  BillDoc,
   CartLineInput, GuestSession, GuestTable, Menu, PickerArea, PlaceResult, Quote, SeatRequest, SessionView,
 } from "../api/types";
 import { clearDevice, getDevice, setDevice, type StoredDevice } from "../lib/device";
@@ -50,10 +51,16 @@ export const guest = {
   quote: (id: string, items: CartLineInput[]) => guestApi.post<Quote>(`/api/v1/guest/sessions/${enc(id)}/orders/quote`, { items }),
   place: (id: string, items: CartLineInput[], key: string, pin?: string) =>
     guestApi.post<PlaceResult>(`/api/v1/guest/sessions/${enc(id)}/orders`, pin ? { items, pin } : { items }, { idempotencyKey: key }),
+  finalBill: (id: string) => guestApi.get<BillDoc>(`/api/v1/guest/sessions/${enc(id)}/bill`),
   poll: (since: number | null) => guestApi.get<PollResult>("/api/v1/events" + (since === null ? "" : `?since=${since}`)),
 };
 
 export const guestProtocolAuth = () => {
   const d = getDevice();
   return d ? `device.${d.token}` : null;
+};
+
+export const guestHeader = () => {
+  const d = getDevice();
+  return d ? `Device ${d.token}` : null;
 };

@@ -1,6 +1,7 @@
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
 import { Floor } from "./Floor";
+import { StaffLiveProvider } from "./live";
 import { Login } from "./Login";
 import { MenuPage } from "./MenuPage";
 import { SessionPage } from "./SessionPage";
@@ -11,6 +12,7 @@ function Shell() {
   if (!staff) return <Login />;
   const canFloor = staff.roles.some((r) => r === "waiter" || r === "manager");
   return (
+    <StaffLiveProvider>
     <div className="staff">
       <nav className="staff-nav" aria-label="Waiter">
         <NavLink className="btn" to="/waiter" end>
@@ -36,6 +38,7 @@ function Shell() {
         </Routes>
       )}
     </div>
+    </StaffLiveProvider>
   );
 }
 

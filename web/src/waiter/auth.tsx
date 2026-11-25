@@ -14,6 +14,8 @@ interface AuthState {
   /** Refreshes the access token; false when the session is gone. */
   refresh: () => Promise<boolean>;
   protocolAuth: () => string | null;
+  /** Authorization header value, for downloads. */
+  header: () => string | null;
 }
 
 const Ctx = createContext<AuthState | null>(null);
@@ -85,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       api,
       refresh,
       protocolAuth: () => (token.current ? `bearer.${token.current}` : null),
+      header: () => (token.current ? `Bearer ${token.current}` : null),
       login: async (body) => apply(await plain.post<StaffLogin>("/api/v1/staff/auth/login", body)),
       logout: async () => {
         try {

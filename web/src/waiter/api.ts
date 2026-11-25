@@ -1,8 +1,13 @@
 import type { ApiClient } from "../api/client";
-import type { CartLineInput, FloorSnapshot, Menu, MenuItem, PlaceResult, SeatRequest, SessionView, StaffSession, TableTile } from "../api/types";
+import type { BillDoc, Manager, PaymentMethod, CartLineInput, FloorSnapshot, Menu, MenuItem, PlaceResult, SeatRequest, SessionView, StaffSession, TableTile } from "../api/types";
 import type { PollResult } from "../live/live";
 
 const enc = encodeURIComponent;
+
+export interface Approval {
+  approver_id: string;
+  approver_pin: string;
+}
 
 export interface ResolveResult {
   request: SeatRequest;
@@ -30,5 +35,12 @@ export function waiterApi(api: ApiClient) {
     setAvailability: (itemId: string, available: boolean) =>
       api.patch<MenuItem>(`/api/v1/staff/menu-items/${enc(itemId)}/availability`, { available }),
     poll: (since: number | null) => api.get<PollResult>("/api/v1/events" + (since === null ? "" : `?since=${since}`)),
+    serve: (itemIds: string[]) => api.post<void>("/api/v1/staff/order-items/serve", { item_ids: itemIds }),
+    void: (itemId: string, reason: string, approval?: Approval) =>
+      api.post<void>(`/api/v1/staff/order-items/${enc(itemId)}/void`, { reason, ...(approval ?? {}) }),
+    managers: () => api.get<{ managers: Manager[] }>("/api/v1/staff/managers"),
+    pay: (id: string, body: { method: PaymentMethod; amount: number; reference: string }, key: string) =>
+      api.post<BillDoc>(`/api/v1/staff/sessions/${enc(id)}/payments`, body, { idempotencyKey: key }),
+    close: (id: string, body: { reason?: string } & Partial<Approval>) => api.post<BillDoc>(`/api/v1/staff/sessions/${enc(id)}/close`, body),
   };
 }
