@@ -207,6 +207,8 @@ type Order struct {
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	RequestHash       []byte
+	AllergyAckByStaff *uuid.UUID
+	AllergyChangedAt  *time.Time
 }
 
 type OrderItem struct {
@@ -233,6 +235,8 @@ type OrderItem struct {
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 	LineNo              int32
+	RecalledAt          *time.Time
+	RecallReason        *string
 }
 
 type OrderItemModifier struct {

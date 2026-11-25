@@ -55,3 +55,19 @@ describe("cart", () => {
     expect(selectionError(item, new Set(["l"]))).toBeNull();
   });
 });
+
+import { parseRupees, toRupeeInput } from "./rupees";
+
+describe("rupee input", () => {
+  it("parses typed amounts into integer paise without floats", () => {
+    expect(parseRupees("348")).toBe(34800);
+    expect(parseRupees("348.5")).toBe(34850);
+    expect(parseRupees("1,234.05")).toBe(123405);
+    expect(parseRupees("₹ 0.10")).toBe(10);
+    expect(parseRupees("0.1")).toBe(10);
+    expect(parseRupees("12.345")).toBeNull();
+    expect(parseRupees("-5")).toBeNull();
+    expect(parseRupees("abc")).toBeNull();
+    expect(toRupeeInput(34805)).toBe("348.05");
+  });
+});

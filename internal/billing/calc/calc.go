@@ -1,7 +1,7 @@
-// Package billing computes bills. A bill is never stored as a running total: it is computed from
+// Package calc computes bills (pure functions, no I/O). A bill is never stored as a running total: it is computed from
 // the session's confirmed order items, each carrying the price frozen at confirmation (PRD 8.1).
 // All money is int64 minor units (paise); there is no floating point anywhere.
-package billing
+package calc
 
 import (
 	"sort"

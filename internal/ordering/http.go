@@ -2,6 +2,8 @@ package ordering
 
 import (
 	"errors"
+
+	"github.com/google/uuid"
 	"net/http"
 	"regexp"
 	"time"
@@ -17,6 +19,7 @@ type Handlers struct {
 	// 10.2: 30 orders per session per hour; PIN brute force capped per IP.
 	ordersBySession *ratelimit.Limiter
 	pinFailuresByIP *ratelimit.Limiter
+	approvals       *ratelimit.Limiter // failed manager approvals per staff member
 }
 
 func NewHandlers(s *Service) *Handlers {
@@ -24,6 +27,7 @@ func NewHandlers(s *Service) *Handlers {
 		svc:             s,
 		ordersBySession: ratelimit.New(30, time.Hour),
 		pinFailuresByIP: ratelimit.New(30, 10*time.Minute),
+		approvals:       ratelimit.New(10, 10*time.Minute),
 	}
 }
 
@@ -42,6 +46,63 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 
 	mux.Handle("GET /api/v1/staff/sessions/{id}", identity.Guard(floorStaff, h.staffSession))
 	mux.Handle("POST /api/v1/staff/sessions/{id}/orders", identity.Guard(floorStaff, h.placeStaff))
+	mux.Handle("POST /api/v1/staff/order-items/serve", identity.Guard(floorStaff, h.serve))
+	mux.Handle("POST /api/v1/staff/order-items/{id}/void", identity.Guard(floorStaff, h.void))
+	mux.Handle("GET /api/v1/staff/managers", identity.Guard(floorStaff, h.managers))
+}
+
+type serveRequest struct {
+	ItemIDs []uuid.UUID `json:"item_ids" validate:"required,min=1,max=200"`
+}
+
+func (h *Handlers) serve(w http.ResponseWriter, r *http.Request) error {
+	var req serveRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		return err
+	}
+	if err := h.svc.Serve(r.Context(), principal(r).OutletID, req.ItemIDs); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+type voidRequest struct {
+	Reason string `json:"reason" validate:"required,max=200"`
+	Approval
+}
+
+func (h *Handlers) void(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var req voidRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		return err
+	}
+	if blocked, retry := h.approvals.Blocked(principal(r).Scope()); blocked {
+		return httpx.TooManyRequests(retry)
+	}
+	err = h.svc.Void(r.Context(), principal(r).OutletID, id, req.Reason, req.Approval)
+	if errors.Is(err, ErrApprovalFailed) {
+		h.approvals.Allow(principal(r).Scope())
+	}
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// managers lists who can approve on this device (W-33: manager PIN on the same device).
+func (h *Handlers) managers(w http.ResponseWriter, r *http.Request) error {
+	rows, err := h.svc.Managers(r.Context(), principal(r).OutletID)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"managers": rows})
+	return nil
 }
 
 func principal(r *http.Request) *identity.Principal { return identity.FromContext(r.Context()) }

@@ -24,12 +24,21 @@ func (a *App) Sweep(ctx context.Context) {
 	}
 }
 
-// RunSweeper calls Sweep every 15 s until ctx is cancelled.
+// RunSweeper calls Sweep every 15 s, and the 90-day allergy purge (10.2) hourly, until ctx is cancelled.
 func (a *App) RunSweeper(ctx context.Context) {
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
+	var lastPurge time.Time
 	for {
 		a.Sweep(ctx)
+		if time.Since(lastPurge) > time.Hour {
+			lastPurge = time.Now()
+			if n, err := a.Billing.PurgeAllergies(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("allergy purge", "err", err)
+			} else if n > 0 {
+				slog.Info("allergy data purged after 90 days", "rows", n)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return

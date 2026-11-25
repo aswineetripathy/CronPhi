@@ -70,7 +70,18 @@ export function StatusChip({ status }: { status: ItemStatus | "expired" }) {
 }
 
 /** One round with its items, modifiers, notes and live status (C-40, W-30). */
-export function RoundCard({ order, staff }: { order: Order; staff?: boolean }) {
+export function RoundCard({
+  order,
+  staff,
+  actions,
+  header,
+}: {
+  order: Order;
+  staff?: boolean;
+  /** Per-item buttons (waiter: Served, Void). */
+  actions?: (item: Order["items"][number]) => ReactNode;
+  header?: ReactNode;
+}) {
   const title = order.round_no ? `Round ${order.round_no}` : "Waiting for PIN";
   return (
     <div className="card stack">
@@ -85,6 +96,7 @@ export function RoundCard({ order, staff }: { order: Order; staff?: boolean }) {
           {order.confirmed_at ? " · " + timeOf(order.confirmed_at) : ""}
         </span>
       </div>
+      {header}
       <ul className="list-plain">
         {order.items.map((it) => (
           <li key={it.id} className="spread">
@@ -96,7 +108,10 @@ export function RoundCard({ order, staff }: { order: Order; staff?: boolean }) {
               {it.note && <div className="small">Note: “{it.note}”</div>}
               {it.void_reason && <div className="small">Cancelled: {it.void_reason}</div>}
             </div>
-            <StatusChip status={it.status} />
+            <div className="row">
+              <StatusChip status={it.status} />
+              {actions?.(it)}
+            </div>
           </li>
         ))}
       </ul>

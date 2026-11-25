@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, NetworkError, errorMessage } from "../api/client";
-import type { LineProblem, Menu, MenuItem, StaffSession } from "../api/types";
+import type { BillDoc, LineProblem, Manager, Menu, MenuItem, Order, PaymentMethod, StaffSession } from "../api/types";
 import { ItemChooser } from "../components/ItemChooser";
 import { BillView, ErrorAlert, Modal, RoundCard, since, timeOf, useNow } from "../components/ui";
 import { addEntry, emptyCart, problemsByUid, removeEntry, submissionKey, toInput, type Cart } from "../lib/cart";
+import { downloadFile } from "../lib/download";
 import { formatMoney } from "../lib/money";
-import { useDebounced, useLive } from "../live/useLive";
-import { waiterApi } from "./api";
+import { parseRupees, toRupeeInput } from "../lib/rupees";
+import { useDebounced } from "../live/useLive";
+import { waiterApi, type Approval } from "./api";
 import { useAuth } from "./auth";
+import { useStaffEvents } from "./live";
 
-/** The waiter's table screen (W-20..W-23, W-30, W-32, W-40). */
+type OrderItem = Order["items"][number];
+
+/** The waiter's table screen (W-20..W-23, W-30..W-33, W-40..W-43). */
 export function SessionPage() {
   const { id } = useParams();
   const sid = id!;
@@ -23,6 +28,9 @@ export function SessionPage() {
   const [confirm, setConfirm] = useState<null | { title: string; body: string; run: () => Promise<void> }>(null);
   const [composing, setComposing] = useState(false);
   const [editAllergy, setEditAllergy] = useState(false);
+  const [voiding, setVoiding] = useState<OrderItem | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -34,20 +42,12 @@ export function SessionPage() {
   }, [api, sid]);
   useEffect(() => void load(), [load]);
   const reload = useDebounced(load, 200);
-  const live = useLive({
-    enabled: true,
-    protocolAuth: auth.protocolAuth,
-    poll: api.poll,
-    since: null,
-    onEvent: (e) => {
-      const s = e.data.session_id ?? (e.data.request as { session_id?: string } | undefined)?.session_id;
-      if (s === undefined || s === sid) reload();
-    },
-    onResync: reload,
-    onAuthExpired: auth.refresh,
-  });
+  const liveStatus = useStaffEvents((e) => {
+    const s = e.data.session_id ?? (e.data.request as { session_id?: string } | undefined)?.session_id;
+    if (s === undefined || s === sid) reload();
+  }, reload);
 
-  const run = async (fn: () => Promise<void>) => {
+  const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
     try {
@@ -70,9 +70,30 @@ export function SessionPage() {
     );
   }
   const s = data.session;
+  const closed = s.status === "closed";
+  const ready = data.rounds.flatMap((o) => o.items.filter((i) => i.status === "ready"));
+  const print = () =>
+    void downloadFile(`/api/v1/staff/sessions/${sid}/bill.pdf`, auth.header(), `bill-${s.table_number}.pdf`).catch((e) => setError(errorMessage(e)));
+
+  const itemActions = (it: OrderItem) =>
+    closed ? null : (
+      <>
+        {it.status === "ready" && (
+          <button className="btn-primary" disabled={busy} onClick={() => void run(() => api.serve([it.id]))}>
+            Served
+          </button>
+        )}
+        {(it.status === "sent" || it.status === "preparing" || it.status === "ready") && (
+          <button disabled={busy} onClick={() => setVoiding(it)} aria-label={`Void ${it.name}`}>
+            Void
+          </button>
+        )}
+      </>
+    );
+
   return (
     <>
-      {live.status !== "live" && (
+      {liveStatus !== "live" && (
         <div className="banner-offline" role="status">
           Reconnecting…
         </div>
@@ -82,87 +103,105 @@ export function SessionPage() {
         <div className="spread">
           <h1>Table {s.table_number}</h1>
           <span className="muted">
-            {s.party_size} seated · {since(s.opened_at, now)} · {s.status === "bill_requested" ? "Bill requested" : "Active"}
+            {s.party_size} seated · {since(s.opened_at, now)} ·{" "}
+            {closed ? `Closed · Bill ${data.bill_number}` : s.status === "bill_requested" ? "Bill requested" : "Active"}
           </span>
         </div>
         <ErrorAlert error={error} />
         {s.allergies ? (
           <div className="allergy-banner spread" role="alert">
             <span>ALLERGIES: {s.allergies}</span>
-            <button onClick={() => setEditAllergy(true)}>Edit</button>
+            {!closed && <button onClick={() => setEditAllergy(true)}>Edit</button>}
           </div>
         ) : (
-          <button className="btn-link" onClick={() => setEditAllergy(true)}>
-            Record allergies the guest told you
-          </button>
+          !closed && (
+            <button className="btn-link" onClick={() => setEditAllergy(true)}>
+              Record allergies the guest told you
+            </button>
+          )
         )}
 
-        <section className="card stack" aria-labelledby="pin-h">
-          <div className="spread">
-            <h2 id="pin-h">Table PIN</h2>
-            <div className="row">
-              <button onClick={() => setHidePin((h) => !h)} aria-pressed={hidePin}>
-                {hidePin ? "Show" : "Hide"}
-              </button>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  setConfirm({
-                    title: "Regenerate PIN?",
-                    body: "Phones already verified stay verified. Anyone else needs the new PIN.",
-                    run: async () => void (await api.regeneratePIN(sid)),
-                  })
-                }
-              >
-                Regenerate
-              </button>
+        {ready.length > 0 && !closed && (
+          <div className="alert alert-ok spread" role="status">
+            <strong>
+              {ready.length} item{ready.length === 1 ? "" : "s"} ready to serve
+            </strong>
+            <button className="btn-primary" disabled={busy} onClick={() => void run(() => api.serve(ready.map((i) => i.id)))}>
+              Serve all ready
+            </button>
+          </div>
+        )}
+
+        {!closed && (
+          <section className="card stack" aria-labelledby="pin-h">
+            <div className="spread">
+              <h2 id="pin-h">Table PIN</h2>
+              <div className="row">
+                <button onClick={() => setHidePin((h) => !h)} aria-pressed={hidePin}>
+                  {hidePin ? "Show" : "Hide"}
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    setConfirm({
+                      title: "Regenerate PIN?",
+                      body: "Phones already verified stay verified. Anyone else needs the new PIN.",
+                      run: async () => void (await api.regeneratePIN(sid)),
+                    })
+                  }
+                >
+                  Regenerate
+                </button>
+              </div>
             </div>
-          </div>
-          <div className="pin-big" aria-live="polite">
-            {hidePin ? "••••" : s.pin}
-          </div>
-          <p className="small muted">Tell the guest in person. Never write it down at the table.</p>
-        </section>
+            <div className="pin-big" aria-live="polite">
+              {hidePin ? "••••" : s.pin}
+            </div>
+            <p className="small muted">Tell the guest in person. Never write it down at the table.</p>
+          </section>
+        )}
 
-        <section className="card stack" aria-labelledby="dev-h">
-          <h2 id="dev-h">Phones at this table ({s.devices?.filter((d) => d.verified).length ?? 0} verified)</h2>
-          <ul className="list-plain">
-            {s.devices?.map((d, i) => {
-              const locked = d.locked_until && new Date(d.locked_until).getTime() > now;
-              return (
-                <li key={d.device_id} className="spread">
-                  <div>
-                    <strong>Phone {i + 1}</strong> · {d.verified ? "verified" : "not verified"}
-                    {d.failed_pins > 0 && ` · ${d.failed_pins} wrong PIN${d.failed_pins === 1 ? "" : "s"}`}
-                    {locked && <strong style={{ color: "var(--danger)" }}> · LOCKED until {timeOf(d.locked_until!)}</strong>}
-                    <div className="small muted">joined {timeOf(d.joined_at)}</div>
-                  </div>
-                  <div className="row">
-                    {locked && (
-                      <button disabled={busy} onClick={() => void run(() => api.unlock(sid, d.device_id))}>
-                        Unlock
+        {!closed && (
+          <section className="card stack" aria-labelledby="dev-h">
+            <h2 id="dev-h">Phones at this table ({s.devices?.filter((d) => d.verified).length ?? 0} verified)</h2>
+            <ul className="list-plain">
+              {s.devices?.map((d, i) => {
+                const locked = d.locked_until && new Date(d.locked_until).getTime() > now;
+                return (
+                  <li key={d.device_id} className="spread">
+                    <div>
+                      <strong>Phone {i + 1}</strong> · {d.verified ? "verified" : "not verified"}
+                      {d.failed_pins > 0 && ` · ${d.failed_pins} wrong PIN${d.failed_pins === 1 ? "" : "s"}`}
+                      {locked && <strong style={{ color: "var(--danger)" }}> · LOCKED until {timeOf(d.locked_until!)}</strong>}
+                      <div className="small muted">joined {timeOf(d.joined_at)}</div>
+                    </div>
+                    <div className="row">
+                      {locked && (
+                        <button disabled={busy} onClick={() => void run(() => api.unlock(sid, d.device_id))}>
+                          Unlock
+                        </button>
+                      )}
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          setConfirm({
+                            title: "Remove this phone?",
+                            body: "It is signed out of the table and can’t order. Regenerate the PIN if it was overheard.",
+                            run: () => api.removeDevice(sid, d.device_id),
+                          })
+                        }
+                      >
+                        Remove
                       </button>
-                    )}
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        setConfirm({
-                          title: "Remove this phone?",
-                          body: "It is signed out of the table and can’t order. Regenerate the PIN if it was overheard.",
-                          run: () => api.removeDevice(sid, d.device_id),
-                        })
-                      }
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
-        {data.waiting_for_pin.length > 0 && (
+        {data.waiting_for_pin.length > 0 && !closed && (
           <section className="stack">
             <h2>Waiting for PIN ({data.waiting_for_pin.length})</h2>
             <p className="small muted">A guest is ready to order and needs the table PIN.</p>
@@ -175,19 +214,50 @@ export function SessionPage() {
         <section className="stack">
           <div className="spread">
             <h2>Orders</h2>
-            <button className="btn-primary" onClick={() => setComposing(true)} disabled={s.status === "closed"}>
-              Add order
-            </button>
+            {!closed && (
+              <button className="btn-primary" onClick={() => setComposing(true)}>
+                Add order
+              </button>
+            )}
           </div>
           {data.rounds.length === 0 && <p className="muted">No rounds yet.</p>}
           {[...data.rounds].reverse().map((o) => (
-            <RoundCard key={o.id} order={o} staff />
+            <RoundCard key={o.id} order={o} staff actions={itemActions} />
           ))}
         </section>
 
         <section className="stack">
-          <h2>Bill</h2>
+          <div className="spread">
+            <h2>Bill{data.bill_number ? ` ${data.bill_number}` : ""}</h2>
+            <button onClick={print}>Print bill</button>
+          </div>
           <BillView bill={data.bill} />
+          {data.payments.length > 0 && (
+            <div className="card">
+              <h3>Payments</h3>
+              <ul className="list-plain">
+                {data.payments.map((p) => (
+                  <li key={p.id} className="spread">
+                    <span>
+                      {p.method.toUpperCase()}
+                      {p.reference ? ` · ${p.reference}` : ""} · {timeOf(p.at)}
+                    </span>
+                    <strong>{formatMoney(p.amount)}</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {!closed && (
+            <div className="row">
+              <button className="btn-primary" disabled={data.bill.balance <= 0} onClick={() => setPaying(true)}>
+                Record payment
+              </button>
+              <button className={data.bill.balance === 0 ? "btn-primary" : ""} onClick={() => setClosing(true)}>
+                {data.bill.balance === 0 ? "Close bill" : "Close unpaid…"}
+              </button>
+            </div>
+          )}
         </section>
       </main>
 
@@ -214,6 +284,31 @@ export function SessionPage() {
           }
         />
       )}
+      {voiding && <VoidDialog item={voiding} onClose={() => setVoiding(null)} onDone={() => { setVoiding(null); reload(); }} />}
+      {paying && (
+        <PaymentDialog
+          sessionId={sid}
+          balance={data.bill.balance}
+          onClose={() => setPaying(false)}
+          onDone={(doc) => {
+            // Apply the server's bill at once, so the next payment starts from the new balance.
+            setData((d) => (d ? { ...d, bill: doc.bill, payments: doc.payments } : d));
+            setPaying(false);
+            reload();
+          }}
+        />
+      )}
+      {closing && (
+        <CloseDialog
+          sessionId={sid}
+          balance={data.bill.balance}
+          onClose={() => setClosing(false)}
+          onDone={() => {
+            setClosing(false);
+            reload();
+          }}
+        />
+      )}
       {composing && <OrderComposer sessionId={sid} onClose={() => setComposing(false)} onPlaced={() => { setComposing(false); reload(); }} />}
     </>
   );
@@ -227,6 +322,225 @@ function AllergyEditor(props: { initial: string; onClose: () => void; onSave: (t
       <textarea id="al" maxLength={200} value={t} onChange={(e) => setT(e.target.value)} />
       <button className="btn-primary btn-block" onClick={() => void props.onSave(t.trim())}>
         Save
+      </button>
+    </Modal>
+  );
+}
+
+/** Manager approval on this device: pick the manager, they type their staff PIN (W-33, W-43). */
+function ManagerApproval(props: { value: Approval | null; onChange: (a: Approval | null) => void }) {
+  const auth = useAuth();
+  const api = useMemo(() => waiterApi(auth.api), [auth.api]);
+  const [managers, setManagers] = useState<Manager[]>([]);
+  const [id, setId] = useState("");
+  const [pin, setPin] = useState("");
+  const isManager = auth.staff?.roles.includes("manager") ?? false;
+  const { onChange } = props;
+  useEffect(() => {
+    if (!isManager) api.managers().then((r) => setManagers(r.managers)).catch(() => undefined);
+  }, [api, isManager]);
+  useEffect(() => {
+    onChange(id && /^\d{6}$/.test(pin) ? { approver_id: id, approver_pin: pin } : null);
+  }, [id, pin, onChange]);
+  if (isManager) return <p className="small muted">You are a manager: this is approved by you.</p>;
+  return (
+    <fieldset className="card stack" style={{ margin: 0 }}>
+      <legend style={{ fontWeight: 700 }}>Manager approval</legend>
+      <div className="field">
+        <label htmlFor="mgr">Manager</label>
+        <select id="mgr" value={id} onChange={(e) => setId(e.target.value)}>
+          <option value="">Choose…</option>
+          {managers.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="mpin">Manager’s 6-digit PIN</label>
+        <input id="mpin" type="password" inputMode="numeric" maxLength={6} autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} />
+      </div>
+    </fieldset>
+  );
+}
+
+const VOID_REASONS = ["Guest changed mind", "Ordered by mistake", "Took too long", "Dish sent back"];
+
+function VoidDialog(props: { item: OrderItem; onClose: () => void; onDone: () => void }) {
+  const auth = useAuth();
+  const api = useMemo(() => waiterApi(auth.api), [auth.api]);
+  const [reason, setReason] = useState("");
+  const [approval, setApproval] = useState<Approval | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const cooking = props.item.status !== "sent";
+  const needsApproval = cooking && !(auth.staff?.roles.includes("manager") ?? false);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.void(props.item.id, reason.trim(), cooking ? (approval ?? undefined) : undefined);
+      props.onDone();
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={`Void ${props.item.qty} × ${props.item.name}`} onClose={props.onClose}>
+      {cooking && <div className="alert alert-warn">The kitchen has started this item: a manager must approve.</div>}
+      <div className="row">
+        {VOID_REASONS.map((r) => (
+          <button key={r} aria-pressed={reason === r} className={reason === r ? "btn-primary" : ""} onClick={() => setReason(r)}>
+            {r}
+          </button>
+        ))}
+      </div>
+      <div className="field">
+        <label htmlFor="vr">Reason (required)</label>
+        <input id="vr" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </div>
+      {cooking && <ManagerApproval value={approval} onChange={setApproval} />}
+      <ErrorAlert error={error} />
+      <button className="btn-danger btn-block" disabled={busy || !reason.trim() || (needsApproval && !approval)} onClick={() => void submit()}>
+        Void item
+      </button>
+      <p className="small muted">It stays on the bill at ₹0 with the reason, and the kitchen sees VOID.</p>
+    </Modal>
+  );
+}
+
+const METHODS: PaymentMethod[] = ["cash", "card", "upi", "other"];
+
+function PaymentDialog(props: { sessionId: string; balance: number; onClose: () => void; onDone: (doc: BillDoc) => void }) {
+  const auth = useAuth();
+  const api = useMemo(() => waiterApi(auth.api), [auth.api]);
+  const [method, setMethod] = useState<PaymentMethod>("cash");
+  const [amount, setAmount] = useState(toRupeeInput(props.balance));
+  const [edited, setEdited] = useState(false);
+  const [reference, setReference] = useState("");
+  // Follow the balance while the waiter hasn't typed an amount (it can change live, e.g. a void).
+  useEffect(() => {
+    if (!edited) setAmount(toRupeeInput(props.balance));
+  }, [props.balance, edited]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // One key per payment the waiter is entering, so a retry after a dropped connection can't charge twice.
+  const [key] = useState(() => crypto.randomUUID());
+  const paise = parseRupees(amount);
+  const submit = async () => {
+    if (paise === null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      props.onDone(await api.pay(props.sessionId, { method, amount: paise, reference: reference.trim() }, key));
+    } catch (e) {
+      setError(e instanceof NetworkError ? "No connection — try again (it won’t be recorded twice)" : errorMessage(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Record payment" onClose={props.onClose}>
+      <p>
+        Balance due: <strong>{formatMoney(props.balance)}</strong>
+      </p>
+      <div className="row" role="radiogroup" aria-label="Method">
+        {METHODS.map((m) => (
+          <button key={m} role="radio" aria-checked={method === m} className={method === m ? "btn-primary" : ""} onClick={() => setMethod(m)}>
+            {m.toUpperCase()}
+          </button>
+        ))}
+      </div>
+      <div className="field">
+        <label htmlFor="amt">Amount (₹)</label>
+        <input
+          id="amt"
+          inputMode="decimal"
+          value={amount}
+          onChange={(e) => {
+            setEdited(true);
+            setAmount(e.target.value);
+          }}
+        />
+        {paise === null && <div className="hint" style={{ color: "var(--danger)" }}>Enter an amount like 348 or 348.50</div>}
+        {paise !== null && paise < props.balance && <div className="hint">Partial payment: {formatMoney(props.balance - paise)} will remain.</div>}
+      </div>
+      <div className="field">
+        <label htmlFor="ref">Reference (card slip, UPI ID…)</label>
+        <input id="ref" maxLength={120} value={reference} onChange={(e) => setReference(e.target.value)} />
+      </div>
+      <ErrorAlert error={error} />
+      <button className="btn-primary btn-block" disabled={busy || paise === null || paise <= 0} onClick={() => void submit()}>
+        Record {paise !== null ? formatMoney(paise) : ""}
+      </button>
+    </Modal>
+  );
+}
+
+function CloseDialog(props: { sessionId: string; balance: number; onClose: () => void; onDone: () => void }) {
+  const auth = useAuth();
+  const api = useMemo(() => waiterApi(auth.api), [auth.api]);
+  const [reason, setReason] = useState("");
+  const [approval, setApproval] = useState<Approval | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const settled = props.balance === 0;
+  const isManager = auth.staff?.roles.includes("manager") ?? false;
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const d = await api.close(props.sessionId, settled ? {} : { reason: reason.trim(), ...(approval ?? {}) });
+      setDone(d.number ?? "");
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  };
+  if (done !== null) {
+    return (
+      <Modal title="Bill closed" onClose={props.onDone}>
+        <p>
+          Bill <strong>{done}</strong> is closed. The table is now Empty and its phones have the final bill.
+        </p>
+        <Link className="btn btn-primary btn-block" to="/waiter">
+          Back to the floor
+        </Link>
+      </Modal>
+    );
+  }
+  return (
+    <Modal title={settled ? "Close the bill?" : "Close an unpaid bill"} onClose={props.onClose}>
+      {settled ? (
+        <p>The bill is paid in full. Closing writes the bill number, frees the table and signs the table’s phones out.</p>
+      ) : (
+        <>
+          <div className="alert alert-warn">
+            {formatMoney(Math.abs(props.balance))} {props.balance > 0 ? "is still due" : "was overpaid"}. Only a manager can close it, with a reason.
+          </div>
+          <div className="row">
+            {["walkout", "comp approved by manager"].map((r) => (
+              <button key={r} aria-pressed={reason === r} className={reason === r ? "btn-primary" : ""} onClick={() => setReason(r)}>
+                {r}
+              </button>
+            ))}
+          </div>
+          <div className="field">
+            <label htmlFor="cr">Reason (required)</label>
+            <input id="cr" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </div>
+          <ManagerApproval value={approval} onChange={setApproval} />
+        </>
+      )}
+      <ErrorAlert error={error} />
+      <button
+        className={settled ? "btn-primary btn-block" : "btn-danger btn-block"}
+        disabled={busy || (!settled && (!reason.trim() || (!isManager && !approval)))}
+        onClick={() => void submit()}
+      >
+        {settled ? "Close bill" : "Close as unpaid"}
       </button>
     </Modal>
   );
@@ -277,7 +591,11 @@ function OrderComposer(props: { sessionId: string; onClose: () => void; onPlaced
                   {e.qty} × {e.name}
                   {e.modifier_names.length > 0 && <div className="small muted">{e.modifier_names.join(", ")}</div>}
                   {e.note && <div className="small">Note: “{e.note}”</div>}
-                  {problems.get(e.uid) && <div className="small"><strong>{problems.get(e.uid)!.message}</strong></div>}
+                  {problems.get(e.uid) && (
+                    <div className="small">
+                      <strong>{problems.get(e.uid)!.message}</strong>
+                    </div>
+                  )}
                 </div>
                 <button className="btn-link" onClick={() => setCart(removeEntry(cart, e.uid))}>
                   Remove
@@ -298,7 +616,10 @@ function OrderComposer(props: { sessionId: string; onClose: () => void; onPlaced
           {c.items.map((it) => (
             <button key={it.id} className={"card item" + (it.available_now ? "" : " unavailable")} disabled={!it.available_now} onClick={() => setOpen(it)}>
               <span className="grow spread">
-                <span>{it.name}{!it.available_now && " — not available"}</span>
+                <span>
+                  {it.name}
+                  {!it.available_now && " — not available"}
+                </span>
                 <span>{formatMoney(it.price)}</span>
               </span>
             </button>
