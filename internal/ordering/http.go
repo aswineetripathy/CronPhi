@@ -1,0 +1,180 @@
+package ordering
+
+import (
+	"errors"
+	"net/http"
+	"regexp"
+	"time"
+
+	"github.com/aswineetripathy/cronphi/internal/platform/httpx"
+	"github.com/aswineetripathy/cronphi/internal/platform/idempotency"
+	"github.com/aswineetripathy/cronphi/internal/platform/identity"
+	"github.com/aswineetripathy/cronphi/internal/platform/ratelimit"
+)
+
+type Handlers struct {
+	svc *Service
+	// 10.2: 30 orders per session per hour; PIN brute force capped per IP.
+	ordersBySession *ratelimit.Limiter
+	pinFailuresByIP *ratelimit.Limiter
+}
+
+func NewHandlers(s *Service) *Handlers {
+	return &Handlers{
+		svc:             s,
+		ordersBySession: ratelimit.New(30, time.Hour),
+		pinFailuresByIP: ratelimit.New(30, 10*time.Minute),
+	}
+}
+
+var orderPath = regexp.MustCompile(`^/api/v1/(guest|staff)/sessions/[^/]+/orders$`)
+
+// HandlesOwnIdempotency reports the routes that enforce Idempotency-Key in their own transaction.
+func HandlesOwnIdempotency(r *http.Request) bool { return orderPath.MatchString(r.URL.Path) }
+
+func (h *Handlers) Register(mux *http.ServeMux) {
+	guest := identity.Guest()
+	floorStaff := identity.Staff(identity.RoleWaiter, identity.RoleManager)
+
+	mux.Handle("POST /api/v1/guest/sessions/{id}/orders/quote", identity.Guard(guest, h.quote))
+	mux.Handle("POST /api/v1/guest/sessions/{id}/orders", identity.Guard(guest, h.placeGuest))
+	mux.Handle("GET /api/v1/guest/sessions/{id}", identity.Guard(guest, h.guestSession))
+
+	mux.Handle("GET /api/v1/staff/sessions/{id}", identity.Guard(floorStaff, h.staffSession))
+	mux.Handle("POST /api/v1/staff/sessions/{id}/orders", identity.Guard(floorStaff, h.placeStaff))
+}
+
+func principal(r *http.Request) *identity.Principal { return identity.FromContext(r.Context()) }
+
+func idempotencyKey(r *http.Request) (string, error) {
+	k := r.Header.Get(idempotency.Header)
+	if k == "" || len(k) > 128 {
+		return "", httpx.FieldError(idempotency.Header, "header is required (1–128 characters) so retries never create two orders")
+	}
+	return k, nil
+}
+
+func (h *Handlers) quote(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var c Cart
+	if err := httpx.Decode(r, &c); err != nil {
+		return err
+	}
+	p := principal(r)
+	out, err := h.svc.QuoteCart(r.Context(), p.OutletID, id, p.DeviceID, c)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+type guestOrderRequest struct {
+	Items []CartLine `json:"items" validate:"required,min=1,max=50,dive"`
+	PIN   string     `json:"pin" validate:"omitempty,len=4,numeric"`
+}
+
+func (h *Handlers) placeGuest(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	key, err := idempotencyKey(r)
+	if err != nil {
+		return err
+	}
+	var req guestOrderRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		return err
+	}
+	if blocked, retry := h.ordersBySession.Blocked(id.String()); blocked {
+		return httpx.TooManyRequests(retry)
+	}
+	p := principal(r)
+	if req.PIN != "" {
+		ip := httpx.ClientIP(r.Context()).String()
+		if blocked, retry := h.pinFailuresByIP.Blocked(ip); blocked {
+			return httpx.TooManyRequests(retry)
+		}
+		if err := h.svc.VerifyDevice(r.Context(), p.OutletID, id, p.DeviceID, req.PIN); err != nil {
+			var he *httpx.Error
+			if errors.As(err, &he) && (he.Code == "pin_incorrect" || he.Code == "pin_locked") {
+				h.pinFailuresByIP.Allow(ip)
+			}
+			return err
+		}
+	}
+	res, err := h.svc.PlaceGuestOrder(r.Context(), p.OutletID, id, p.DeviceID, key, Cart{Items: req.Items})
+	if err != nil {
+		return err
+	}
+	if !res.Replayed {
+		h.ordersBySession.Allow(id.String())
+	}
+	writePlaced(w, res)
+	return nil
+}
+
+func (h *Handlers) placeStaff(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	key, err := idempotencyKey(r)
+	if err != nil {
+		return err
+	}
+	var c Cart
+	if err := httpx.Decode(r, &c); err != nil {
+		return err
+	}
+	p := principal(r)
+	res, err := h.svc.PlaceStaffOrder(r.Context(), p.OutletID, id, p.StaffID, key, c)
+	if err != nil {
+		return err
+	}
+	writePlaced(w, res)
+	return nil
+}
+
+// writePlaced: 201 for a new confirmed round, 200 for a replay of one, 202 while waiting for the PIN.
+func writePlaced(w http.ResponseWriter, res PlaceResult) {
+	status := http.StatusCreated
+	switch {
+	case res.Status == ResultPINRequired:
+		status = http.StatusAccepted
+	case res.Replayed:
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, res)
+}
+
+func (h *Handlers) guestSession(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	p := principal(r)
+	out, err := h.svc.GuestSessionView(r.Context(), p.OutletID, id, p.DeviceID)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) staffSession(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	out, err := h.svc.StaffSessionView(r.Context(), principal(r).OutletID, id)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}

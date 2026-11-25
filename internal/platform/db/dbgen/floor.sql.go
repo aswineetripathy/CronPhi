@@ -13,6 +13,42 @@ import (
 	"github.com/google/uuid"
 )
 
+const addSessionDevice = `-- name: AddSessionDevice :one
+
+INSERT INTO session_devices (outlet_id, session_id, guest_device_id)
+VALUES ($1, $2, $3)
+ON CONFLICT (session_id, guest_device_id) DO UPDATE
+SET removed_at = NULL,
+    verified_at = CASE WHEN session_devices.removed_at IS NULL THEN session_devices.verified_at ELSE NULL END
+RETURNING id, outlet_id, session_id, guest_device_id, verified_at, failed_pin_count, locked_until, removed_at, created_at, updated_at
+`
+
+type AddSessionDeviceParams struct {
+	OutletID      uuid.UUID
+	SessionID     uuid.UUID
+	GuestDeviceID uuid.UUID
+}
+
+// ------------------------------------------------------------ session devices
+// Joining (or rejoining after removal) always starts unverified.
+func (q *Queries) AddSessionDevice(ctx context.Context, arg AddSessionDeviceParams) (SessionDevice, error) {
+	row := q.db.QueryRow(ctx, addSessionDevice, arg.OutletID, arg.SessionID, arg.GuestDeviceID)
+	var i SessionDevice
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.SessionID,
+		&i.GuestDeviceID,
+		&i.VerifiedAt,
+		&i.FailedPinCount,
+		&i.LockedUntil,
+		&i.RemovedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const archiveArea = `-- name: ArchiveArea :one
 UPDATE areas SET archived_at = now()
 WHERE outlet_id = $1 AND id = $2 AND archived_at IS NULL
@@ -42,7 +78,7 @@ func (q *Queries) ArchiveArea(ctx context.Context, arg ArchiveAreaParams) (Area,
 const archiveTable = `-- name: ArchiveTable :one
 UPDATE dining_tables SET archived_at = now()
 WHERE outlet_id = $1 AND id = $2 AND archived_at IS NULL
-RETURNING id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at
+RETURNING id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at, state_changed_by, state_changed_at
 `
 
 type ArchiveTableParams struct {
@@ -66,6 +102,8 @@ func (q *Queries) ArchiveTable(ctx context.Context, arg ArchiveTableParams) (Din
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StateChangedBy,
+		&i.StateChangedAt,
 	)
 	return i, err
 }
@@ -106,10 +144,105 @@ func (q *Queries) CreateArea(ctx context.Context, arg CreateAreaParams) (Area, e
 	return i, err
 }
 
+const createSeatRequest = `-- name: CreateSeatRequest :one
+
+INSERT INTO seat_requests (outlet_id, table_id, guest_device_id, party_size, guest_name, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, outlet_id, table_id, guest_device_id, party_size, guest_name, status, resolved_by, resolved_at, reason, moved_to_table_id, session_id, expires_at, created_at, updated_at
+`
+
+type CreateSeatRequestParams struct {
+	OutletID      uuid.UUID
+	TableID       uuid.UUID
+	GuestDeviceID uuid.UUID
+	PartySize     int32
+	GuestName     *string
+	ExpiresAt     time.Time
+}
+
+// ------------------------------------------------------------ seat requests
+func (q *Queries) CreateSeatRequest(ctx context.Context, arg CreateSeatRequestParams) (SeatRequest, error) {
+	row := q.db.QueryRow(ctx, createSeatRequest,
+		arg.OutletID,
+		arg.TableID,
+		arg.GuestDeviceID,
+		arg.PartySize,
+		arg.GuestName,
+		arg.ExpiresAt,
+	)
+	var i SeatRequest
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.TableID,
+		&i.GuestDeviceID,
+		&i.PartySize,
+		&i.GuestName,
+		&i.Status,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.Reason,
+		&i.MovedToTableID,
+		&i.SessionID,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const createSession = `-- name: CreateSession :one
+INSERT INTO table_sessions (id, outlet_id, table_id, party_size, pin_encrypted, pin_lookup, opened_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at
+`
+
+type CreateSessionParams struct {
+	ID           uuid.UUID
+	OutletID     uuid.UUID
+	TableID      uuid.UUID
+	PartySize    int32
+	PinEncrypted []byte
+	PinLookup    []byte
+	OpenedBy     *uuid.UUID
+}
+
+func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (TableSession, error) {
+	row := q.db.QueryRow(ctx, createSession,
+		arg.ID,
+		arg.OutletID,
+		arg.TableID,
+		arg.PartySize,
+		arg.PinEncrypted,
+		arg.PinLookup,
+		arg.OpenedBy,
+	)
+	var i TableSession
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.TableID,
+		&i.PartySize,
+		&i.Status,
+		&i.PinEncrypted,
+		&i.PinLookup,
+		&i.PinVersion,
+		&i.FailedPinTotal,
+		&i.OpenedBy,
+		&i.ClosedBy,
+		&i.ClosedAt,
+		&i.CloseReason,
+		&i.Allergies,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createTable = `-- name: CreateTable :one
 INSERT INTO dining_tables (outlet_id, number, area_id, capacity, qr_code)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at
+RETURNING id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at, state_changed_by, state_changed_at
 `
 
 type CreateTableParams struct {
@@ -142,8 +275,52 @@ func (q *Queries) CreateTable(ctx context.Context, arg CreateTableParams) (Dinin
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StateChangedBy,
+		&i.StateChangedAt,
 	)
 	return i, err
+}
+
+const expireSeatRequests = `-- name: ExpireSeatRequests :many
+UPDATE seat_requests SET status = 'expired', resolved_at = now(), reason = 'no_staff_action'
+WHERE status = 'pending' AND expires_at <= now()
+RETURNING id, outlet_id, table_id, guest_device_id, party_size, guest_name, status, resolved_by, resolved_at, reason, moved_to_table_id, session_id, expires_at, created_at, updated_at
+`
+
+func (q *Queries) ExpireSeatRequests(ctx context.Context) ([]SeatRequest, error) {
+	rows, err := q.db.Query(ctx, expireSeatRequests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SeatRequest{}
+	for rows.Next() {
+		var i SeatRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.OutletID,
+			&i.TableID,
+			&i.GuestDeviceID,
+			&i.PartySize,
+			&i.GuestName,
+			&i.Status,
+			&i.ResolvedBy,
+			&i.ResolvedAt,
+			&i.Reason,
+			&i.MovedToTableID,
+			&i.SessionID,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getArea = `-- name: GetArea :one
@@ -170,8 +347,231 @@ func (q *Queries) GetArea(ctx context.Context, arg GetAreaParams) (Area, error) 
 	return i, err
 }
 
+const getOpenSessionByTable = `-- name: GetOpenSessionByTable :one
+SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at FROM table_sessions WHERE table_id = $1 AND status <> 'closed'
+`
+
+func (q *Queries) GetOpenSessionByTable(ctx context.Context, tableID uuid.UUID) (TableSession, error) {
+	row := q.db.QueryRow(ctx, getOpenSessionByTable, tableID)
+	var i TableSession
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.TableID,
+		&i.PartySize,
+		&i.Status,
+		&i.PinEncrypted,
+		&i.PinLookup,
+		&i.PinVersion,
+		&i.FailedPinTotal,
+		&i.OpenedBy,
+		&i.ClosedBy,
+		&i.ClosedAt,
+		&i.CloseReason,
+		&i.Allergies,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getSeatRequest = `-- name: GetSeatRequest :one
+SELECT id, outlet_id, table_id, guest_device_id, party_size, guest_name, status, resolved_by, resolved_at, reason, moved_to_table_id, session_id, expires_at, created_at, updated_at FROM seat_requests WHERE outlet_id = $1 AND id = $2
+`
+
+type GetSeatRequestParams struct {
+	OutletID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetSeatRequest(ctx context.Context, arg GetSeatRequestParams) (SeatRequest, error) {
+	row := q.db.QueryRow(ctx, getSeatRequest, arg.OutletID, arg.ID)
+	var i SeatRequest
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.TableID,
+		&i.GuestDeviceID,
+		&i.PartySize,
+		&i.GuestName,
+		&i.Status,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.Reason,
+		&i.MovedToTableID,
+		&i.SessionID,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getSeatRequestForUpdate = `-- name: GetSeatRequestForUpdate :one
+SELECT id, outlet_id, table_id, guest_device_id, party_size, guest_name, status, resolved_by, resolved_at, reason, moved_to_table_id, session_id, expires_at, created_at, updated_at FROM seat_requests WHERE outlet_id = $1 AND id = $2 FOR UPDATE
+`
+
+type GetSeatRequestForUpdateParams struct {
+	OutletID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetSeatRequestForUpdate(ctx context.Context, arg GetSeatRequestForUpdateParams) (SeatRequest, error) {
+	row := q.db.QueryRow(ctx, getSeatRequestForUpdate, arg.OutletID, arg.ID)
+	var i SeatRequest
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.TableID,
+		&i.GuestDeviceID,
+		&i.PartySize,
+		&i.GuestName,
+		&i.Status,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.Reason,
+		&i.MovedToTableID,
+		&i.SessionID,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getSession = `-- name: GetSession :one
+SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at FROM table_sessions WHERE outlet_id = $1 AND id = $2
+`
+
+type GetSessionParams struct {
+	OutletID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (TableSession, error) {
+	row := q.db.QueryRow(ctx, getSession, arg.OutletID, arg.ID)
+	var i TableSession
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.TableID,
+		&i.PartySize,
+		&i.Status,
+		&i.PinEncrypted,
+		&i.PinLookup,
+		&i.PinVersion,
+		&i.FailedPinTotal,
+		&i.OpenedBy,
+		&i.ClosedBy,
+		&i.ClosedAt,
+		&i.CloseReason,
+		&i.Allergies,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getSessionDevice = `-- name: GetSessionDevice :one
+SELECT id, outlet_id, session_id, guest_device_id, verified_at, failed_pin_count, locked_until, removed_at, created_at, updated_at FROM session_devices WHERE session_id = $1 AND guest_device_id = $2
+`
+
+type GetSessionDeviceParams struct {
+	SessionID     uuid.UUID
+	GuestDeviceID uuid.UUID
+}
+
+func (q *Queries) GetSessionDevice(ctx context.Context, arg GetSessionDeviceParams) (SessionDevice, error) {
+	row := q.db.QueryRow(ctx, getSessionDevice, arg.SessionID, arg.GuestDeviceID)
+	var i SessionDevice
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.SessionID,
+		&i.GuestDeviceID,
+		&i.VerifiedAt,
+		&i.FailedPinCount,
+		&i.LockedUntil,
+		&i.RemovedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getSessionDeviceForUpdate = `-- name: GetSessionDeviceForUpdate :one
+SELECT id, outlet_id, session_id, guest_device_id, verified_at, failed_pin_count, locked_until, removed_at, created_at, updated_at FROM session_devices WHERE session_id = $1 AND guest_device_id = $2 FOR UPDATE
+`
+
+type GetSessionDeviceForUpdateParams struct {
+	SessionID     uuid.UUID
+	GuestDeviceID uuid.UUID
+}
+
+func (q *Queries) GetSessionDeviceForUpdate(ctx context.Context, arg GetSessionDeviceForUpdateParams) (SessionDevice, error) {
+	row := q.db.QueryRow(ctx, getSessionDeviceForUpdate, arg.SessionID, arg.GuestDeviceID)
+	var i SessionDevice
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.SessionID,
+		&i.GuestDeviceID,
+		&i.VerifiedAt,
+		&i.FailedPinCount,
+		&i.LockedUntil,
+		&i.RemovedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getSessionForUpdate = `-- name: GetSessionForUpdate :one
+SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at FROM table_sessions WHERE outlet_id = $1 AND id = $2 FOR UPDATE
+`
+
+type GetSessionForUpdateParams struct {
+	OutletID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetSessionForUpdate(ctx context.Context, arg GetSessionForUpdateParams) (TableSession, error) {
+	row := q.db.QueryRow(ctx, getSessionForUpdate, arg.OutletID, arg.ID)
+	var i TableSession
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.TableID,
+		&i.PartySize,
+		&i.Status,
+		&i.PinEncrypted,
+		&i.PinLookup,
+		&i.PinVersion,
+		&i.FailedPinTotal,
+		&i.OpenedBy,
+		&i.ClosedBy,
+		&i.ClosedAt,
+		&i.CloseReason,
+		&i.Allergies,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getStaffName = `-- name: GetStaffName :one
+SELECT name FROM staff_users WHERE id = $1
+`
+
+func (q *Queries) GetStaffName(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getStaffName, id)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const getTable = `-- name: GetTable :one
-SELECT id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at FROM dining_tables WHERE outlet_id = $1 AND id = $2 AND archived_at IS NULL
+SELECT id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at, state_changed_by, state_changed_at FROM dining_tables WHERE outlet_id = $1 AND id = $2 AND archived_at IS NULL
 `
 
 type GetTableParams struct {
@@ -195,31 +595,35 @@ func (q *Queries) GetTable(ctx context.Context, arg GetTableParams) (DiningTable
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StateChangedBy,
+		&i.StateChangedAt,
 	)
 	return i, err
 }
 
 const getTableByQRCode = `-- name: GetTableByQRCode :one
-SELECT t.id, t.outlet_id, t.number, t.area_id, t.capacity, t.qr_code, t.state, t.version, t.reservation, t.archived_at, t.created_at, t.updated_at, a.name AS area_name
+SELECT t.id, t.outlet_id, t.number, t.area_id, t.capacity, t.qr_code, t.state, t.version, t.reservation, t.archived_at, t.created_at, t.updated_at, t.state_changed_by, t.state_changed_at, a.name AS area_name
 FROM dining_tables t
 JOIN areas a ON a.id = t.area_id
 WHERE t.qr_code = $1 AND t.archived_at IS NULL
 `
 
 type GetTableByQRCodeRow struct {
-	ID          uuid.UUID
-	OutletID    uuid.UUID
-	Number      string
-	AreaID      uuid.UUID
-	Capacity    int32
-	QrCode      string
-	State       string
-	Version     int32
-	Reservation json.RawMessage
-	ArchivedAt  *time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	AreaName    string
+	ID             uuid.UUID
+	OutletID       uuid.UUID
+	Number         string
+	AreaID         uuid.UUID
+	Capacity       int32
+	QrCode         string
+	State          string
+	Version        int32
+	Reservation    json.RawMessage
+	ArchivedAt     *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	StateChangedBy *uuid.UUID
+	StateChangedAt *time.Time
+	AreaName       string
 }
 
 func (q *Queries) GetTableByQRCode(ctx context.Context, qrCode string) (GetTableByQRCodeRow, error) {
@@ -238,13 +642,15 @@ func (q *Queries) GetTableByQRCode(ctx context.Context, qrCode string) (GetTable
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StateChangedBy,
+		&i.StateChangedAt,
 		&i.AreaName,
 	)
 	return i, err
 }
 
 const getTableForUpdate = `-- name: GetTableForUpdate :one
-SELECT id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at FROM dining_tables WHERE outlet_id = $1 AND id = $2 AND archived_at IS NULL FOR UPDATE
+SELECT id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at, state_changed_by, state_changed_at FROM dining_tables WHERE outlet_id = $1 AND id = $2 AND archived_at IS NULL FOR UPDATE
 `
 
 type GetTableForUpdateParams struct {
@@ -268,6 +674,8 @@ func (q *Queries) GetTableForUpdate(ctx context.Context, arg GetTableForUpdatePa
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StateChangedBy,
+		&i.StateChangedAt,
 	)
 	return i, err
 }
@@ -292,6 +700,58 @@ func (q *Queries) HasPendingSeatRequest(ctx context.Context, tableID uuid.UUID) 
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const incrementSessionPinFailures = `-- name: IncrementSessionPinFailures :one
+UPDATE table_sessions SET failed_pin_total = failed_pin_total + 1 WHERE id = $1 RETURNING failed_pin_total
+`
+
+func (q *Queries) IncrementSessionPinFailures(ctx context.Context, id uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, incrementSessionPinFailures, id)
+	var failed_pin_total int32
+	err := row.Scan(&failed_pin_total)
+	return failed_pin_total, err
+}
+
+const listActiveLockouts = `-- name: ListActiveLockouts :many
+SELECT sd.session_id, sd.guest_device_id, sd.locked_until, sd.updated_at, ts.table_id
+FROM session_devices sd JOIN table_sessions ts ON ts.id = sd.session_id
+WHERE ts.outlet_id = $1 AND ts.status <> 'closed' AND sd.removed_at IS NULL AND sd.locked_until > now()
+ORDER BY sd.updated_at
+`
+
+type ListActiveLockoutsRow struct {
+	SessionID     uuid.UUID
+	GuestDeviceID uuid.UUID
+	LockedUntil   *time.Time
+	UpdatedAt     time.Time
+	TableID       uuid.UUID
+}
+
+func (q *Queries) ListActiveLockouts(ctx context.Context, outletID uuid.UUID) ([]ListActiveLockoutsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveLockouts, outletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveLockoutsRow{}
+	for rows.Next() {
+		var i ListActiveLockoutsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.GuestDeviceID,
+			&i.LockedUntil,
+			&i.UpdatedAt,
+			&i.TableID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAreas = `-- name: ListAreas :many
@@ -328,9 +788,346 @@ func (q *Queries) ListAreas(ctx context.Context, outletID uuid.UUID) ([]Area, er
 	return items, nil
 }
 
+const listGuestTables = `-- name: ListGuestTables :many
+SELECT t.id, t.number, t.state, a.id AS area_id, a.name AS area_name, a.sort AS area_sort,
+       EXISTS (SELECT 1 FROM table_sessions s WHERE s.table_id = t.id AND s.status <> 'closed') AS session_active
+FROM dining_tables t JOIN areas a ON a.id = t.area_id
+WHERE t.outlet_id = $1 AND t.archived_at IS NULL AND a.archived_at IS NULL
+ORDER BY a.sort, a.name, t.number
+`
+
+type ListGuestTablesRow struct {
+	ID            uuid.UUID
+	Number        string
+	State         string
+	AreaID        uuid.UUID
+	AreaName      string
+	AreaSort      int32
+	SessionActive bool
+}
+
+func (q *Queries) ListGuestTables(ctx context.Context, outletID uuid.UUID) ([]ListGuestTablesRow, error) {
+	rows, err := q.db.Query(ctx, listGuestTables, outletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGuestTablesRow{}
+	for rows.Next() {
+		var i ListGuestTablesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.State,
+			&i.AreaID,
+			&i.AreaName,
+			&i.AreaSort,
+			&i.SessionActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenPinLookups = `-- name: ListOpenPinLookups :many
+
+SELECT pin_lookup FROM table_sessions WHERE outlet_id = $1 AND status <> 'closed'
+`
+
+// ------------------------------------------------------------ sessions
+func (q *Queries) ListOpenPinLookups(ctx context.Context, outletID uuid.UUID) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listOpenPinLookups, outletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var pin_lookup []byte
+		if err := rows.Scan(&pin_lookup); err != nil {
+			return nil, err
+		}
+		items = append(items, pin_lookup)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenSessionDeviceStats = `-- name: ListOpenSessionDeviceStats :many
+SELECT sd.session_id,
+       count(*) FILTER (WHERE sd.verified_at IS NOT NULL)::int AS verified,
+       count(*) FILTER (WHERE sd.locked_until > now())::int AS locked
+FROM session_devices sd
+JOIN table_sessions ts ON ts.id = sd.session_id
+WHERE ts.outlet_id = $1 AND ts.status <> 'closed' AND sd.removed_at IS NULL
+GROUP BY sd.session_id
+`
+
+type ListOpenSessionDeviceStatsRow struct {
+	SessionID uuid.UUID
+	Verified  int32
+	Locked    int32
+}
+
+func (q *Queries) ListOpenSessionDeviceStats(ctx context.Context, outletID uuid.UUID) ([]ListOpenSessionDeviceStatsRow, error) {
+	rows, err := q.db.Query(ctx, listOpenSessionDeviceStats, outletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenSessionDeviceStatsRow{}
+	for rows.Next() {
+		var i ListOpenSessionDeviceStatsRow
+		if err := rows.Scan(&i.SessionID, &i.Verified, &i.Locked); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenSessions = `-- name: ListOpenSessions :many
+SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at FROM table_sessions WHERE outlet_id = $1 AND status <> 'closed'
+`
+
+func (q *Queries) ListOpenSessions(ctx context.Context, outletID uuid.UUID) ([]TableSession, error) {
+	rows, err := q.db.Query(ctx, listOpenSessions, outletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TableSession{}
+	for rows.Next() {
+		var i TableSession
+		if err := rows.Scan(
+			&i.ID,
+			&i.OutletID,
+			&i.TableID,
+			&i.PartySize,
+			&i.Status,
+			&i.PinEncrypted,
+			&i.PinLookup,
+			&i.PinVersion,
+			&i.FailedPinTotal,
+			&i.OpenedBy,
+			&i.ClosedBy,
+			&i.ClosedAt,
+			&i.CloseReason,
+			&i.Allergies,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOtherPendingSeatRequestsForTable = `-- name: ListOtherPendingSeatRequestsForTable :many
+SELECT id, outlet_id, table_id, guest_device_id, party_size, guest_name, status, resolved_by, resolved_at, reason, moved_to_table_id, session_id, expires_at, created_at, updated_at FROM seat_requests
+WHERE table_id = $1 AND id <> $2 AND status = 'pending' AND expires_at > now()
+`
+
+type ListOtherPendingSeatRequestsForTableParams struct {
+	TableID uuid.UUID
+	ID      uuid.UUID
+}
+
+func (q *Queries) ListOtherPendingSeatRequestsForTable(ctx context.Context, arg ListOtherPendingSeatRequestsForTableParams) ([]SeatRequest, error) {
+	rows, err := q.db.Query(ctx, listOtherPendingSeatRequestsForTable, arg.TableID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SeatRequest{}
+	for rows.Next() {
+		var i SeatRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.OutletID,
+			&i.TableID,
+			&i.GuestDeviceID,
+			&i.PartySize,
+			&i.GuestName,
+			&i.Status,
+			&i.ResolvedBy,
+			&i.ResolvedAt,
+			&i.Reason,
+			&i.MovedToTableID,
+			&i.SessionID,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingPinOrders = `-- name: ListPendingPinOrders :many
+SELECT o.id, o.session_id, o.placed_by_device, o.created_at, o.expires_at, ts.table_id
+FROM orders o JOIN table_sessions ts ON ts.id = o.session_id
+WHERE o.outlet_id = $1 AND o.status = 'pending_pin' AND o.expires_at > now()
+ORDER BY o.created_at
+`
+
+type ListPendingPinOrdersRow struct {
+	ID             uuid.UUID
+	SessionID      uuid.UUID
+	PlacedByDevice *uuid.UUID
+	CreatedAt      time.Time
+	ExpiresAt      *time.Time
+	TableID        uuid.UUID
+}
+
+func (q *Queries) ListPendingPinOrders(ctx context.Context, outletID uuid.UUID) ([]ListPendingPinOrdersRow, error) {
+	rows, err := q.db.Query(ctx, listPendingPinOrders, outletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingPinOrdersRow{}
+	for rows.Next() {
+		var i ListPendingPinOrdersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.PlacedByDevice,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.TableID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingSeatRequests = `-- name: ListPendingSeatRequests :many
+SELECT sr.id, sr.outlet_id, sr.table_id, sr.guest_device_id, sr.party_size, sr.guest_name, sr.status, sr.resolved_by, sr.resolved_at, sr.reason, sr.moved_to_table_id, sr.session_id, sr.expires_at, sr.created_at, sr.updated_at, t.number AS table_number
+FROM seat_requests sr
+JOIN dining_tables t ON t.id = sr.table_id
+WHERE sr.outlet_id = $1 AND sr.status = 'pending' AND sr.expires_at > now()
+ORDER BY sr.created_at
+`
+
+type ListPendingSeatRequestsRow struct {
+	ID             uuid.UUID
+	OutletID       uuid.UUID
+	TableID        uuid.UUID
+	GuestDeviceID  uuid.UUID
+	PartySize      int32
+	GuestName      *string
+	Status         string
+	ResolvedBy     *uuid.UUID
+	ResolvedAt     *time.Time
+	Reason         *string
+	MovedToTableID *uuid.UUID
+	SessionID      *uuid.UUID
+	ExpiresAt      time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	TableNumber    string
+}
+
+func (q *Queries) ListPendingSeatRequests(ctx context.Context, outletID uuid.UUID) ([]ListPendingSeatRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listPendingSeatRequests, outletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingSeatRequestsRow{}
+	for rows.Next() {
+		var i ListPendingSeatRequestsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OutletID,
+			&i.TableID,
+			&i.GuestDeviceID,
+			&i.PartySize,
+			&i.GuestName,
+			&i.Status,
+			&i.ResolvedBy,
+			&i.ResolvedAt,
+			&i.Reason,
+			&i.MovedToTableID,
+			&i.SessionID,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TableNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionDevices = `-- name: ListSessionDevices :many
+SELECT id, outlet_id, session_id, guest_device_id, verified_at, failed_pin_count, locked_until, removed_at, created_at, updated_at FROM session_devices WHERE session_id = $1 AND removed_at IS NULL ORDER BY created_at
+`
+
+func (q *Queries) ListSessionDevices(ctx context.Context, sessionID uuid.UUID) ([]SessionDevice, error) {
+	rows, err := q.db.Query(ctx, listSessionDevices, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SessionDevice{}
+	for rows.Next() {
+		var i SessionDevice
+		if err := rows.Scan(
+			&i.ID,
+			&i.OutletID,
+			&i.SessionID,
+			&i.GuestDeviceID,
+			&i.VerifiedAt,
+			&i.FailedPinCount,
+			&i.LockedUntil,
+			&i.RemovedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTables = `-- name: ListTables :many
 
-SELECT t.id, t.outlet_id, t.number, t.area_id, t.capacity, t.qr_code, t.state, t.version, t.reservation, t.archived_at, t.created_at, t.updated_at, a.name AS area_name, a.sort AS area_sort
+SELECT t.id, t.outlet_id, t.number, t.area_id, t.capacity, t.qr_code, t.state, t.version, t.reservation, t.archived_at, t.created_at, t.updated_at, t.state_changed_by, t.state_changed_at, a.name AS area_name, a.sort AS area_sort
 FROM dining_tables t
 JOIN areas a ON a.id = t.area_id
 WHERE t.outlet_id = $1 AND t.archived_at IS NULL
@@ -338,20 +1135,22 @@ ORDER BY a.sort, a.name, t.number
 `
 
 type ListTablesRow struct {
-	ID          uuid.UUID
-	OutletID    uuid.UUID
-	Number      string
-	AreaID      uuid.UUID
-	Capacity    int32
-	QrCode      string
-	State       string
-	Version     int32
-	Reservation json.RawMessage
-	ArchivedAt  *time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	AreaName    string
-	AreaSort    int32
+	ID             uuid.UUID
+	OutletID       uuid.UUID
+	Number         string
+	AreaID         uuid.UUID
+	Capacity       int32
+	QrCode         string
+	State          string
+	Version        int32
+	Reservation    json.RawMessage
+	ArchivedAt     *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	StateChangedBy *uuid.UUID
+	StateChangedAt *time.Time
+	AreaName       string
+	AreaSort       int32
 }
 
 // ------------------------------------------------------------ tables
@@ -377,6 +1176,8 @@ func (q *Queries) ListTables(ctx context.Context, outletID uuid.UUID) ([]ListTab
 			&i.ArchivedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.StateChangedBy,
+			&i.StateChangedAt,
 			&i.AreaName,
 			&i.AreaSort,
 		); err != nil {
@@ -390,10 +1191,147 @@ func (q *Queries) ListTables(ctx context.Context, outletID uuid.UUID) ([]ListTab
 	return items, nil
 }
 
+const recordDevicePinFailure = `-- name: RecordDevicePinFailure :one
+UPDATE session_devices
+SET failed_pin_count = failed_pin_count + 1,
+    locked_until = CASE
+        WHEN failed_pin_count + 1 >= $2::int
+        THEN now() + make_interval(secs => $3::int)
+        ELSE locked_until END
+WHERE id = $1
+RETURNING failed_pin_count, locked_until
+`
+
+type RecordDevicePinFailureParams struct {
+	ID          uuid.UUID
+	MaxAttempts int32
+	LockSeconds int32
+}
+
+type RecordDevicePinFailureRow struct {
+	FailedPinCount int32
+	LockedUntil    *time.Time
+}
+
+func (q *Queries) RecordDevicePinFailure(ctx context.Context, arg RecordDevicePinFailureParams) (RecordDevicePinFailureRow, error) {
+	row := q.db.QueryRow(ctx, recordDevicePinFailure, arg.ID, arg.MaxAttempts, arg.LockSeconds)
+	var i RecordDevicePinFailureRow
+	err := row.Scan(&i.FailedPinCount, &i.LockedUntil)
+	return i, err
+}
+
+const removeSessionDevice = `-- name: RemoveSessionDevice :one
+UPDATE session_devices SET removed_at = now(), verified_at = NULL
+WHERE session_id = $1 AND guest_device_id = $2 AND removed_at IS NULL
+RETURNING id, outlet_id, session_id, guest_device_id, verified_at, failed_pin_count, locked_until, removed_at, created_at, updated_at
+`
+
+type RemoveSessionDeviceParams struct {
+	SessionID     uuid.UUID
+	GuestDeviceID uuid.UUID
+}
+
+func (q *Queries) RemoveSessionDevice(ctx context.Context, arg RemoveSessionDeviceParams) (SessionDevice, error) {
+	row := q.db.QueryRow(ctx, removeSessionDevice, arg.SessionID, arg.GuestDeviceID)
+	var i SessionDevice
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.SessionID,
+		&i.GuestDeviceID,
+		&i.VerifiedAt,
+		&i.FailedPinCount,
+		&i.LockedUntil,
+		&i.RemovedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const resolveSeatRequest = `-- name: ResolveSeatRequest :one
+UPDATE seat_requests
+SET status = $2, resolved_by = $3, resolved_at = now(), reason = $4, moved_to_table_id = $5, session_id = $6
+WHERE id = $1 AND status = 'pending'
+RETURNING id, outlet_id, table_id, guest_device_id, party_size, guest_name, status, resolved_by, resolved_at, reason, moved_to_table_id, session_id, expires_at, created_at, updated_at
+`
+
+type ResolveSeatRequestParams struct {
+	ID             uuid.UUID
+	Status         string
+	ResolvedBy     *uuid.UUID
+	Reason         *string
+	MovedToTableID *uuid.UUID
+	SessionID      *uuid.UUID
+}
+
+func (q *Queries) ResolveSeatRequest(ctx context.Context, arg ResolveSeatRequestParams) (SeatRequest, error) {
+	row := q.db.QueryRow(ctx, resolveSeatRequest,
+		arg.ID,
+		arg.Status,
+		arg.ResolvedBy,
+		arg.Reason,
+		arg.MovedToTableID,
+		arg.SessionID,
+	)
+	var i SeatRequest
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.TableID,
+		&i.GuestDeviceID,
+		&i.PartySize,
+		&i.GuestName,
+		&i.Status,
+		&i.ResolvedBy,
+		&i.ResolvedAt,
+		&i.Reason,
+		&i.MovedToTableID,
+		&i.SessionID,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const setSessionAllergies = `-- name: SetSessionAllergies :one
+UPDATE table_sessions SET allergies = $2 WHERE id = $1 RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at
+`
+
+type SetSessionAllergiesParams struct {
+	ID        uuid.UUID
+	Allergies json.RawMessage
+}
+
+func (q *Queries) SetSessionAllergies(ctx context.Context, arg SetSessionAllergiesParams) (TableSession, error) {
+	row := q.db.QueryRow(ctx, setSessionAllergies, arg.ID, arg.Allergies)
+	var i TableSession
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.TableID,
+		&i.PartySize,
+		&i.Status,
+		&i.PinEncrypted,
+		&i.PinLookup,
+		&i.PinVersion,
+		&i.FailedPinTotal,
+		&i.OpenedBy,
+		&i.ClosedBy,
+		&i.ClosedAt,
+		&i.CloseReason,
+		&i.Allergies,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const setTableQRCode = `-- name: SetTableQRCode :one
 UPDATE dining_tables SET qr_code = $3
 WHERE outlet_id = $1 AND id = $2 AND archived_at IS NULL
-RETURNING id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at
+RETURNING id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at, state_changed_by, state_changed_at
 `
 
 type SetTableQRCodeParams struct {
@@ -416,6 +1354,126 @@ func (q *Queries) SetTableQRCode(ctx context.Context, arg SetTableQRCodeParams) 
 		&i.Version,
 		&i.Reservation,
 		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.StateChangedBy,
+		&i.StateChangedAt,
+	)
+	return i, err
+}
+
+const setTableState = `-- name: SetTableState :one
+
+UPDATE dining_tables
+SET state = $3, reservation = $4, version = version + 1,
+    state_changed_by = $5, state_changed_at = now()
+WHERE outlet_id = $1 AND id = $2
+RETURNING id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at, state_changed_by, state_changed_at
+`
+
+type SetTableStateParams struct {
+	OutletID       uuid.UUID
+	ID             uuid.UUID
+	State          string
+	Reservation    json.RawMessage
+	StateChangedBy *uuid.UUID
+}
+
+// ------------------------------------------------------------ table state (phase 1)
+func (q *Queries) SetTableState(ctx context.Context, arg SetTableStateParams) (DiningTable, error) {
+	row := q.db.QueryRow(ctx, setTableState,
+		arg.OutletID,
+		arg.ID,
+		arg.State,
+		arg.Reservation,
+		arg.StateChangedBy,
+	)
+	var i DiningTable
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.Number,
+		&i.AreaID,
+		&i.Capacity,
+		&i.QrCode,
+		&i.State,
+		&i.Version,
+		&i.Reservation,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.StateChangedBy,
+		&i.StateChangedAt,
+	)
+	return i, err
+}
+
+const supersedeDeviceSeatRequests = `-- name: SupersedeDeviceSeatRequests :many
+UPDATE seat_requests SET status = 'expired', resolved_at = now(), reason = 'superseded'
+WHERE guest_device_id = $1 AND status = 'pending'
+RETURNING id, outlet_id, table_id, guest_device_id, party_size, guest_name, status, resolved_by, resolved_at, reason, moved_to_table_id, session_id, expires_at, created_at, updated_at
+`
+
+// A device has at most one pending request: a new one replaces the old.
+func (q *Queries) SupersedeDeviceSeatRequests(ctx context.Context, guestDeviceID uuid.UUID) ([]SeatRequest, error) {
+	rows, err := q.db.Query(ctx, supersedeDeviceSeatRequests, guestDeviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SeatRequest{}
+	for rows.Next() {
+		var i SeatRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.OutletID,
+			&i.TableID,
+			&i.GuestDeviceID,
+			&i.PartySize,
+			&i.GuestName,
+			&i.Status,
+			&i.ResolvedBy,
+			&i.ResolvedAt,
+			&i.Reason,
+			&i.MovedToTableID,
+			&i.SessionID,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unlockSessionDevice = `-- name: UnlockSessionDevice :one
+UPDATE session_devices SET failed_pin_count = 0, locked_until = NULL
+WHERE session_id = $1 AND guest_device_id = $2 AND removed_at IS NULL
+RETURNING id, outlet_id, session_id, guest_device_id, verified_at, failed_pin_count, locked_until, removed_at, created_at, updated_at
+`
+
+type UnlockSessionDeviceParams struct {
+	SessionID     uuid.UUID
+	GuestDeviceID uuid.UUID
+}
+
+func (q *Queries) UnlockSessionDevice(ctx context.Context, arg UnlockSessionDeviceParams) (SessionDevice, error) {
+	row := q.db.QueryRow(ctx, unlockSessionDevice, arg.SessionID, arg.GuestDeviceID)
+	var i SessionDevice
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.SessionID,
+		&i.GuestDeviceID,
+		&i.VerifiedAt,
+		&i.FailedPinCount,
+		&i.LockedUntil,
+		&i.RemovedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -455,10 +1513,47 @@ func (q *Queries) UpdateArea(ctx context.Context, arg UpdateAreaParams) (Area, e
 	return i, err
 }
 
+const updateSessionPin = `-- name: UpdateSessionPin :one
+UPDATE table_sessions
+SET pin_encrypted = $2, pin_lookup = $3, pin_version = pin_version + 1, failed_pin_total = 0
+WHERE id = $1
+RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at
+`
+
+type UpdateSessionPinParams struct {
+	ID           uuid.UUID
+	PinEncrypted []byte
+	PinLookup    []byte
+}
+
+func (q *Queries) UpdateSessionPin(ctx context.Context, arg UpdateSessionPinParams) (TableSession, error) {
+	row := q.db.QueryRow(ctx, updateSessionPin, arg.ID, arg.PinEncrypted, arg.PinLookup)
+	var i TableSession
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.TableID,
+		&i.PartySize,
+		&i.Status,
+		&i.PinEncrypted,
+		&i.PinLookup,
+		&i.PinVersion,
+		&i.FailedPinTotal,
+		&i.OpenedBy,
+		&i.ClosedBy,
+		&i.ClosedAt,
+		&i.CloseReason,
+		&i.Allergies,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateTable = `-- name: UpdateTable :one
 UPDATE dining_tables SET number = $3, area_id = $4, capacity = $5
 WHERE outlet_id = $1 AND id = $2 AND archived_at IS NULL
-RETURNING id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at
+RETURNING id, outlet_id, number, area_id, capacity, qr_code, state, version, reservation, archived_at, created_at, updated_at, state_changed_by, state_changed_at
 `
 
 type UpdateTableParams struct {
@@ -491,6 +1586,17 @@ func (q *Queries) UpdateTable(ctx context.Context, arg UpdateTableParams) (Dinin
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StateChangedBy,
+		&i.StateChangedAt,
 	)
 	return i, err
+}
+
+const verifySessionDevice = `-- name: VerifySessionDevice :exec
+UPDATE session_devices SET verified_at = now(), failed_pin_count = 0, locked_until = NULL WHERE id = $1
+`
+
+func (q *Queries) VerifySessionDevice(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, verifySessionDevice, id)
+	return err
 }

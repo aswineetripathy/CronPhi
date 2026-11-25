@@ -29,6 +29,19 @@ func New(limit int, period time.Duration) *Limiter {
 	return &Limiter{limit: limit, period: period, now: time.Now, windows: map[string]*window{}}
 }
 
+// Blocked reports whether key has used up its window, without recording an event. Pair it with
+// Allow to count only some outcomes (e.g. wrong PINs, not correct ones).
+func (l *Limiter) Blocked(key string) (bool, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	w, ok := l.windows[key]
+	if !ok || now.Sub(w.start) >= l.period || w.count < l.limit {
+		return false, 0
+	}
+	return true, max(1, int(math.Ceil(w.start.Add(l.period).Sub(now).Seconds())))
+}
+
 // Allow records one event for key. It returns whether it is allowed and, when not,
 // the number of seconds until the window resets.
 func (l *Limiter) Allow(key string) (bool, int) {

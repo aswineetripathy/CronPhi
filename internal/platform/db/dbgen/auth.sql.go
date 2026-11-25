@@ -483,14 +483,15 @@ const listGuestDeviceTopics = `-- name: ListGuestDeviceTopics :many
 SELECT ('session:' || sd.session_id::text)::text AS topic
 FROM session_devices sd
 JOIN table_sessions ts ON ts.id = sd.session_id
-WHERE sd.guest_device_id = $1 AND sd.removed_at IS NULL AND ts.status <> 'closed'
+WHERE sd.guest_device_id = $1 AND sd.removed_at IS NULL AND sd.verified_at IS NOT NULL AND ts.status <> 'closed'
 UNION ALL
 SELECT ('seatreq:' || sr.id::text)::text AS topic
 FROM seat_requests sr
 WHERE sr.guest_device_id = $1 AND sr.status = 'pending' AND sr.expires_at > now()
 `
 
-// Sessions and pending seat requests a guest device may receive live events for.
+// Sessions (only once the device is PIN-verified) and pending seat requests a guest device may receive
+// live events for. An unverified device must not see the table's orders or bill.
 func (q *Queries) ListGuestDeviceTopics(ctx context.Context, guestDeviceID uuid.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, listGuestDeviceTopics, guestDeviceID)
 	if err != nil {

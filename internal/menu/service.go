@@ -369,6 +369,9 @@ func (s *Service) CreateItem(ctx context.Context, outletID uuid.UUID, in ItemInp
 			return err
 		}
 		available := in.Available == nil || *in.Available
+		if in.PrepMinutes == 0 {
+			in.PrepMinutes = DefaultPrepMinutes
+		}
 		it, err := q.CreateItem(ctx, dbgen.CreateItemParams{
 			OutletID: outletID, CategoryID: in.CategoryID, Name: in.Name, Description: in.Description, Price: in.Price,
 			TaxClassID: in.TaxClassID, Diet: in.Diet, SpiceLevel: in.SpiceLevel, PrepMinutes: in.PrepMinutes,
@@ -418,6 +421,9 @@ func (s *Service) UpdateItem(ctx context.Context, outletID, id uuid.UUID, p Item
 		}
 		if err := httpx.Validate(&in); err != nil {
 			return err
+		}
+		if in.PrepMinutes == 0 {
+			return httpx.FieldError("prep_minutes", "must be at least 1")
 		}
 		if err := checkItemRefs(ctx, q, outletID, in); err != nil {
 			return err
