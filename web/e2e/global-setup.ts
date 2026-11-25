@@ -1,0 +1,99 @@
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, openSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { totp } from "./totp";
+
+const repo = resolve(import.meta.dirname, "../..");
+const stateDir = join(import.meta.dirname, ".state");
+const base = "http://127.0.0.1:18181";
+
+export interface Seed {
+  qrT1: string;
+  qrT2: string;
+  waiterPhone: string;
+  waiterPin: string;
+  pid: number;
+}
+
+async function api<T>(method: string, path: string, token: string | null, body?: unknown): Promise<T> {
+  const res = await fetch(base + path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text}`);
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export default async function globalSetup() {
+  const db = process.env.E2E_DATABASE_URL;
+  if (!db) throw new Error("Set E2E_DATABASE_URL to a dedicated PostgreSQL database (its public schema is dropped).");
+  mkdirSync(stateDir, { recursive: true });
+  const bin = join(stateDir, "server");
+  execFileSync("go", ["build", "-o", bin, "./cmd/server"], { cwd: repo, stdio: "inherit" });
+  execFileSync("psql", [db, "-q", "-c", "DROP SCHEMA public CASCADE; CREATE SCHEMA public"], { stdio: "inherit" });
+
+  const key = () => randomBytes(32).toString("base64");
+  const env = {
+    ...process.env,
+    APP_ENV: "dev",
+    DATABASE_URL: db,
+    JWT_SECRET: key(),
+    ENCRYPTION_KEY: key(),
+    LOOKUP_KEY: key(),
+    HTTP_ADDR: "127.0.0.1:18181",
+    METRICS_ADDR: "127.0.0.1:19191",
+    PUBLIC_BASE_URL: base,
+    COOKIE_SECURE: "false",
+    WEB_DIR: join(repo, "web", "dist"),
+    LOG_LEVEL: "warn",
+  };
+  const boot = spawnSync(bin, ["bootstrap", "-outlet", "E2E Café", "-admin-name", "Owner", "-admin-email", "owner@e2e.test"], {
+    env: { ...env, BOOTSTRAP_ADMIN_PASSWORD: "e2e-password-123" },
+    encoding: "utf8",
+  });
+  const secret = /secret: ([A-Z2-7]+)/.exec(boot.stdout)?.[1];
+  if (!secret) throw new Error("bootstrap failed: " + boot.stdout + boot.stderr);
+
+  const log = openSync(join(stateDir, "server.log"), "w");
+  const proc = spawn(bin, ["serve"], { env, stdio: ["ignore", log, log], detached: true });
+  proc.unref();
+  for (let i = 0; ; i++) {
+    try {
+      if ((await fetch(base + "/readyz")).ok) break;
+    } catch {
+      /* not up yet */
+    }
+    if (i > 100) throw new Error("server did not start; see e2e/.state/server.log");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  const login = await api<{ access_token: string }>("POST", "/api/v1/staff/auth/login", null, {
+    email: "owner@e2e.test",
+    password: "e2e-password-123",
+    totp_code: totp(secret),
+  });
+  const t = login.access_token;
+  type Obj = { id: string; qr_code?: string };
+  const food = await api<Obj>("POST", "/api/v1/admin/tax-classes", t, { name: "Food", rate_bp: 500 });
+  const drinks = await api<Obj>("POST", "/api/v1/admin/tax-classes", t, { name: "Packaged drinks", rate_bp: 1800 });
+  const cat = await api<Obj>("POST", "/api/v1/admin/menu/categories", t, { name: "Mains" });
+  const bev = await api<Obj>("POST", "/api/v1/admin/menu/categories", t, { name: "Drinks" });
+  const dosa = await api<Obj>("POST", "/api/v1/admin/menu/items", t, {
+    category_id: cat.id, name: "Masala Dosa", description: "Crisp rice crêpe with potato", price: 18000,
+    tax_class_id: food.id, diet: "veg", spice_level: 2, prep_minutes: 12,
+  });
+  const size = await api<Obj>("POST", `/api/v1/admin/menu/items/${dosa.id}/modifier-groups`, t, { name: "Size", min: 1, max: 1 });
+  await api("POST", `/api/v1/admin/menu/modifier-groups/${size.id}/modifiers`, t, { name: "Regular", price_delta: 0 });
+  await api("POST", `/api/v1/admin/menu/modifier-groups/${size.id}/modifiers`, t, { name: "Large", price_delta: 5000 });
+  await api("POST", "/api/v1/admin/menu/items", t, { category_id: bev.id, name: "Cola", price: 9000, tax_class_id: drinks.id, diet: "vegan" });
+  const area = await api<Obj>("POST", "/api/v1/admin/areas", t, { name: "Indoor" });
+  const t1 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T1", area_id: area.id, capacity: 4 });
+  const t2 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T2", area_id: area.id, capacity: 2 });
+  const w = await api<{ secrets: { pin: string } }>("POST", "/api/v1/admin/staff", t, { name: "Ravi", phone: "+919800000009", roles: ["waiter"] });
+
+  const seed: Seed = { qrT1: t1.qr_code!, qrT2: t2.qr_code!, waiterPhone: "+919800000009", waiterPin: w.secrets.pin, pid: proc.pid! };
+  writeFileSync(join(stateDir, "seed.json"), JSON.stringify(seed));
+}

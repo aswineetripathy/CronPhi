@@ -78,7 +78,7 @@ func (s *Server) topicsFor(ctx context.Context, p *identity.Principal) (app stri
 		if err != nil {
 			return "", nil, err
 		}
-		return "guest", append([]string{GuestsTopic(p.OutletID)}, own...), nil
+		return "guest", append([]string{GuestsTopic(p.OutletID), DeviceTopic(p.DeviceID)}, own...), nil
 	}
 	return "", nil, httpx.Forbidden("This credential cannot subscribe to live events")
 }
@@ -280,6 +280,12 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) error {
 			}
 			if ev.Seq > sent {
 				sent = ev.Seq
+			}
+			if ev.Type == SubscriptionsChanged {
+				// Its topic set changed: the client reconnects with since=<this seq> and the
+				// replay covers whatever the new topics carried after it.
+				conn.Close(closeResubscribe, "subscriptions changed")
+				return nil
 			}
 		}
 	}

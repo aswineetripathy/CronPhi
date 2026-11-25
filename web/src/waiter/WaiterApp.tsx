@@ -1,0 +1,48 @@
+import { NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { AuthProvider, useAuth } from "./auth";
+import { Floor } from "./Floor";
+import { Login } from "./Login";
+import { MenuPage } from "./MenuPage";
+import { SessionPage } from "./SessionPage";
+
+function Shell() {
+  const { staff, ready, logout } = useAuth();
+  if (!ready) return <main className="page"><p aria-busy="true">Loading…</p></main>;
+  if (!staff) return <Login />;
+  const canFloor = staff.roles.some((r) => r === "waiter" || r === "manager");
+  return (
+    <div className="staff">
+      <nav className="staff-nav" aria-label="Waiter">
+        <NavLink className="btn" to="/waiter" end>
+          Floor
+        </NavLink>
+        <NavLink className="btn" to="/waiter/menu">
+          Menu
+        </NavLink>
+        <span className="grow" />
+        <span className="small">{staff.name}</span>
+        <button onClick={() => void logout()}>Sign out</button>
+      </nav>
+      {!canFloor ? (
+        <main className="page">
+          <div className="alert alert-warn">This account has no waiter or manager role.</div>
+        </main>
+      ) : (
+        <Routes>
+          <Route index element={<Floor />} />
+          <Route path="sessions/:id" element={<SessionPage />} />
+          <Route path="menu" element={<MenuPage />} />
+          <Route path="*" element={<Navigate to="/waiter" replace />} />
+        </Routes>
+      )}
+    </div>
+  );
+}
+
+export default function WaiterApp() {
+  return (
+    <AuthProvider>
+      <Shell />
+    </AuthProvider>
+  );
+}

@@ -1,0 +1,404 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { ApiError, errorMessage } from "../api/client";
+import type { ActionItem, FloorSnapshot, SeatRequest, SessionView, TableTile } from "../api/types";
+import { ErrorAlert, Modal, since, timeOf, useNow } from "../components/ui";
+import { alertTone } from "../lib/alert";
+import { useDebounced, useLive } from "../live/useLive";
+import { waiterApi } from "./api";
+import { useAuth } from "./auth";
+
+type Dialog =
+  | { kind: "seated"; session: SessionView }
+  | { kind: "reserved"; req: SeatRequest; message: string; tableId?: string }
+  | { kind: "reject"; req: SeatRequest }
+  | { kind: "move"; req: SeatRequest }
+  | { kind: "table"; tile: TableTile }
+  | null;
+
+const stateLabel = { empty: "Empty", reserved: "Reserved", booked: "Booked" } as const;
+
+export function Floor() {
+  const auth = useAuth();
+  const api = useMemo(() => waiterApi(auth.api), [auth.api]);
+  const nav = useNavigate();
+  const now = useNow(10_000);
+  const [snap, setSnap] = useState<FloorSnapshot | null>(null);
+  const [loadedAt, setLoadedAt] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const s = await api.floor();
+      setSnap(s);
+      setLoadedAt(Date.now());
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, [api]);
+  useEffect(() => void load(), [load]);
+  const reload = useDebounced(load, 200);
+
+  const live = useLive({
+    enabled: snap !== null,
+    protocolAuth: auth.protocolAuth,
+    poll: api.poll,
+    since: snap?.seq ?? null,
+    onEvent: (e) => {
+      if (e.type === "seat_request.created") alertTone("info");
+      if (e.type === "session.pin_locked" || (e.type === "session.pin_regenerated" && e.data.automatic)) alertTone("urgent");
+      reload();
+    },
+    onResync: reload,
+    onAuthExpired: auth.refresh,
+  });
+
+  /** Runs a floor action; a conflict (W-13) shows its message and refreshes the floor. */
+  const act = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(errorMessage(e));
+      if (e instanceof ApiError && e.status === 409) reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirm = (req: SeatRequest, reservedParty = false) =>
+    act(async () => {
+      try {
+        const r = await api.confirm(req.id, reservedParty);
+        setDialog(r.session ? { kind: "seated", session: r.session } : null);
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "reserved_table") {
+          setDialog({ kind: "reserved", req, message: e.message });
+          return;
+        }
+        throw e;
+      }
+      reload();
+    });
+
+  if (!snap) {
+    return (
+      <main className="page">
+        <ErrorAlert error={error} />
+        {!error && <p aria-busy="true">Loading the floor…</p>}
+      </main>
+    );
+  }
+
+  const requests = new Map(snap.seat_requests.map((r) => [r.id, r]));
+  const tiles = snap.areas.flatMap((a) => a.tables);
+  const tileById = new Map(tiles.map((t) => [t.id, t]));
+
+  return (
+    <>
+      {live.status !== "live" && (
+        <div className="banner-offline" role="status">
+          Reconnecting… showing data from {loadedAt ? timeOf(new Date(loadedAt).toISOString()) : "—"}
+          {loadedAt ? ` (${Math.round((now - loadedAt) / 1000)} s ago)` : ""}
+        </div>
+      )}
+      <main className="page wide stack">
+        <ErrorAlert error={error} />
+        <section aria-labelledby="needs" className="stack">
+          <h2 id="needs">Needs action ({snap.needs_action.length})</h2>
+          {snap.needs_action.length === 0 && <p className="muted">Nothing waiting.</p>}
+          <ul className="list-plain card">
+            {snap.needs_action.map((a) => (
+              <ActionRow
+                key={a.kind + a.id}
+                action={a}
+                request={requests.get(a.id)}
+                now={now}
+                busy={busy}
+                onConfirm={(r) => void confirm(r)}
+                onReject={(r) => setDialog({ kind: "reject", req: r })}
+                onMove={(r) => setDialog({ kind: "move", req: r })}
+                onOpen={(sid) => nav(`/waiter/sessions/${sid}`)}
+              />
+            ))}
+          </ul>
+        </section>
+
+        {snap.areas.map((area) => (
+          <section key={area.id} className="stack" aria-label={area.name}>
+            <h2>{area.name}</h2>
+            <div className="grid-tables">
+              {area.tables.map((t) => (
+                <button
+                  key={t.id}
+                  className={`tile tile-${t.state}`}
+                  onClick={() => (t.session ? nav(`/waiter/sessions/${t.session.id}`) : setDialog({ kind: "table", tile: t }))}
+                  aria-label={`Table ${t.number}, ${stateLabel[t.state]}`}
+                >
+                  <div className="spread">
+                    <span className="num">{t.number}</span>
+                    <strong>{stateLabel[t.state]}</strong>
+                  </div>
+                  <div className="small">
+                    {t.session
+                      ? `${t.session.party_size} seated · ${since(t.session.seated_at, now)}`
+                      : t.state === "reserved"
+                        ? `${t.reservation?.name ?? "Reserved"}${t.reservation?.party_size ? ` · ${t.reservation.party_size}` : ""}`
+                        : `Seats ${t.capacity}`}
+                    {t.session?.has_allergies && <strong> · ALLERGY</strong>}
+                  </div>
+                  <div className="badges">
+                    {t.badges.seat_requests > 0 && <span className="badge badge-info">{t.badges.seat_requests} request</span>}
+                    {t.badges.pin_lockouts > 0 && <span className="badge">PIN lock</span>}
+                    {t.badges.pending_pin_orders > 0 && <span className="badge badge-warn">waiting PIN</span>}
+                    {t.badges.bill_requested && <span className="badge badge-info">Bill</span>}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
+      </main>
+
+      {dialog?.kind === "seated" && (
+        <Modal title={`Table ${dialog.session.table_number} seated`} onClose={() => setDialog(null)}>
+          <p>Tell the guest the table PIN in person:</p>
+          <div className="pin-big center" aria-label={`PIN ${dialog.session.pin?.split("").join(" ")}`}>
+            {dialog.session.pin}
+          </div>
+          <button className="btn-primary btn-block" onClick={() => nav(`/waiter/sessions/${dialog.session.id}`)}>
+            Open table
+          </button>
+        </Modal>
+      )}
+      {dialog?.kind === "reserved" && (
+        <Modal title="Reserved table" onClose={() => setDialog(null)}>
+          <p>{dialog.message}</p>
+          <div className="row">
+            <button onClick={() => setDialog({ kind: "move", req: dialog.req })}>No, seat elsewhere</button>
+            <button
+              className="btn-primary grow"
+              disabled={busy}
+              onClick={() =>
+                void (dialog.tableId
+                  ? act(async () => {
+                      const r = await api.move(dialog.req.id, dialog.tableId!, true);
+                      setDialog(r.session ? { kind: "seated", session: r.session } : null);
+                      reload();
+                    })
+                  : confirm(dialog.req, true))
+              }
+            >
+              Yes, it’s the reserved party
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dialog?.kind === "reject" && (
+        <RejectDialog
+          req={dialog.req}
+          busy={busy}
+          onClose={() => setDialog(null)}
+          onReject={(reason) =>
+            void act(async () => {
+              await api.reject(dialog.req.id, reason);
+              setDialog(null);
+              reload();
+            })
+          }
+        />
+      )}
+      {dialog?.kind === "move" && (
+        <Modal title={`Seat at another table`} onClose={() => setDialog(null)}>
+          <p className="muted">Party of {dialog.req.party_size}. Choose a free table:</p>
+          <div className="row">
+            {tiles
+              .filter((t) => t.state !== "booked" && t.id !== dialog.req.table_id)
+              .map((t) => (
+                <button
+                  key={t.id}
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      try {
+                        const r = await api.move(dialog.req.id, t.id);
+                        setDialog(r.session ? { kind: "seated", session: r.session } : null);
+                        reload();
+                      } catch (e) {
+                        if (e instanceof ApiError && e.code === "reserved_table") {
+                          setDialog({ kind: "reserved", req: dialog.req, message: e.message, tableId: t.id });
+                          return;
+                        }
+                        throw e;
+                      }
+                    })
+                  }
+                >
+                  {t.number} <span className="small">({stateLabel[t.state]}, seats {t.capacity})</span>
+                </button>
+              ))}
+          </div>
+        </Modal>
+      )}
+      {dialog?.kind === "table" && (
+        <TableDialog
+          tile={tileById.get(dialog.tile.id) ?? dialog.tile}
+          busy={busy}
+          onClose={() => setDialog(null)}
+          onApply={(body) =>
+            void act(async () => {
+              const r = await api.setState(tileById.get(dialog.tile.id) ?? dialog.tile, body);
+              setDialog(r.session ? { kind: "seated", session: r.session } : null);
+              reload();
+            })
+          }
+        />
+      )}
+    </>
+  );
+}
+
+function ActionRow(props: {
+  action: ActionItem;
+  request?: SeatRequest;
+  now: number;
+  busy: boolean;
+  onConfirm: (r: SeatRequest) => void;
+  onReject: (r: SeatRequest) => void;
+  onMove: (r: SeatRequest) => void;
+  onOpen: (sessionId: string) => void;
+}) {
+  const { action: a, request: r } = props;
+  const wait = since(a.since, props.now);
+  if (a.kind === "seat_request" && r) {
+    return (
+      <li className="spread">
+        <div>
+          <strong>Seat request · {a.table_number}</strong>
+          <div className="small">
+            {r.party_size} {r.party_size === 1 ? "person" : "people"}
+            {r.guest_name ? ` · ${r.guest_name}` : ""} · waiting {wait}
+          </div>
+        </div>
+        <div className="row">
+          <button className="btn-primary" disabled={props.busy} onClick={() => props.onConfirm(r)}>
+            Confirm
+          </button>
+          <button disabled={props.busy} onClick={() => props.onMove(r)}>
+            Seat elsewhere
+          </button>
+          <button disabled={props.busy} onClick={() => props.onReject(r)}>
+            Reject
+          </button>
+        </div>
+      </li>
+    );
+  }
+  const text =
+    a.kind === "pin_lockout" ? "Phone locked after wrong PINs" : a.kind === "pending_pin" ? "Order waiting for the PIN" : "Bill requested";
+  return (
+    <li className="spread">
+      <div>
+        <strong>
+          {a.table_number} · {text}
+        </strong>
+        <div className="small">{wait} ago</div>
+      </div>
+      {a.session_id && <button onClick={() => props.onOpen(a.session_id!)}>Open table</button>}
+    </li>
+  );
+}
+
+const REASONS = ["Table is reserved, please see staff", "Please see staff", "Wrong table selected"];
+
+function RejectDialog(props: { req: SeatRequest; busy: boolean; onClose: () => void; onReject: (reason: string) => void }) {
+  const [reason, setReason] = useState(REASONS[0]!);
+  return (
+    <Modal title="Reject seat request" onClose={props.onClose}>
+      <fieldset className="stack" style={{ border: 0, padding: 0 }}>
+        <legend className="sr-only">Reason</legend>
+        {REASONS.map((r) => (
+          <label key={r} className="toggle-row" style={{ fontWeight: 400 }}>
+            {r}
+            <input type="radio" name="reason" checked={reason === r} onChange={() => setReason(r)} style={{ width: 24, minHeight: 24 }} />
+          </label>
+        ))}
+      </fieldset>
+      <div className="field">
+        <label htmlFor="reason">Reason shown to the guest</label>
+        <input id="reason" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} required />
+      </div>
+      <button className="btn-danger btn-block" disabled={props.busy || !reason.trim()} onClick={() => props.onReject(reason.trim())}>
+        Reject request
+      </button>
+    </Modal>
+  );
+}
+
+function TableDialog(props: {
+  tile: TableTile;
+  busy: boolean;
+  onClose: () => void;
+  onApply: (body: { state: string; party_size?: number; reservation?: { name?: string; party_size?: number; time?: string } }) => void;
+}) {
+  const t = props.tile;
+  const [party, setParty] = useState(t.reservation?.party_size ?? 2);
+  const [name, setName] = useState("");
+  const [resSize, setResSize] = useState(4);
+  const [time, setTime] = useState("");
+  const timeISO = () => {
+    if (!time) return undefined;
+    const [h, m] = time.split(":").map(Number);
+    const d = new Date();
+    d.setHours(h!, m!, 0, 0);
+    return d.toISOString();
+  };
+  return (
+    <Modal title={`Table ${t.number} · ${stateLabel[t.state]}`} onClose={props.onClose}>
+      <section className="card stack">
+        <h3>{t.state === "reserved" ? "Seat the reserved party" : "Seat a walk-in"}</h3>
+        <div className="qty" role="group" aria-label="Party size">
+          <button onClick={() => setParty((p) => Math.max(1, p - 1))} aria-label="Fewer">−</button>
+          <output>{party}</output>
+          <button onClick={() => setParty((p) => Math.min(20, p + 1))} aria-label="More">+</button>
+        </div>
+        <button className="btn-primary" disabled={props.busy} onClick={() => props.onApply({ state: "booked", party_size: party })}>
+          Seat {party} and open the table
+        </button>
+      </section>
+      {t.state === "empty" && (
+        <section className="card stack">
+          <h3>Reserve</h3>
+          <div className="field">
+            <label htmlFor="rname">Name (optional)</label>
+            <input id="rname" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="row">
+            <div className="field grow">
+              <label htmlFor="rsize">Party size</label>
+              <input id="rsize" type="number" min={1} max={50} value={resSize} onChange={(e) => setResSize(Number(e.target.value))} />
+            </div>
+            <div className="field grow">
+              <label htmlFor="rtime">Time (optional)</label>
+              <input id="rtime" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+            </div>
+          </div>
+          <button
+            disabled={props.busy}
+            onClick={() => props.onApply({ state: "reserved", reservation: { ...(name.trim() ? { name: name.trim() } : {}), party_size: resSize, ...(timeISO() ? { time: timeISO() } : {}) } })}
+          >
+            Mark reserved
+          </button>
+        </section>
+      )}
+      {t.state === "reserved" && (
+        <button disabled={props.busy} onClick={() => props.onApply({ state: "empty" })}>
+          Clear reservation
+        </button>
+      )}
+    </Modal>
+  );
+}

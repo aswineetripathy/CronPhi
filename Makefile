@@ -5,7 +5,7 @@ export
 SQLC_VERSION := v1.31.1
 TEST_DATABASE_URL ?= postgres://cronphi:cronphi@localhost:5432/cronphi_test?sslmode=disable
 
-.PHONY: run build test test-unit generate check-generated lint vuln fmt db-up migrate bootstrap
+.PHONY: run build test test-unit generate check-generated lint vuln fmt db-up migrate bootstrap web-install web-dev web-build web-test e2e
 
 run:            ## run the API (loads .env)
 	go run ./cmd/server serve
@@ -39,8 +39,10 @@ vuln:
 
 db-up:          ## start the dev database and create the test database
 	docker compose up -d --wait postgres
-	docker compose exec -T postgres psql -U cronphi -tc "SELECT 1 FROM pg_database WHERE datname='cronphi_test'" | grep -q 1 || \
-		docker compose exec -T postgres createdb -U cronphi cronphi_test
+	for db in cronphi_test cronphi_e2e; do \
+		docker compose exec -T postgres psql -U cronphi -tc "SELECT 1 FROM pg_database WHERE datname='$$db'" | grep -q 1 || \
+		docker compose exec -T postgres createdb -U cronphi $$db; \
+	done
 
 migrate:
 	go run ./cmd/server migrate up
@@ -48,3 +50,19 @@ migrate:
 bootstrap:      ## make bootstrap OUTLET="My Café" NAME="Owner" EMAIL=owner@example.com (asks for the password)
 	@read -rsp "Admin password (min 10 chars): " pw; echo; \
 	BOOTSTRAP_ADMIN_PASSWORD="$$pw" go run ./cmd/server bootstrap -outlet "$(OUTLET)" -admin-name "$(NAME)" -admin-email "$(EMAIL)"
+
+web-install:
+	cd web && npm ci
+
+web-dev:        ## Vite dev server on :5173, proxying /api and /ws to the API on :8080
+	cd web && npm run dev
+
+web-build:      ## build web/dist (set WEB_DIR=web/dist to have the API serve it)
+	cd web && npm run build
+
+web-test:
+	cd web && npm run typecheck && npm test
+
+E2E_DATABASE_URL ?= postgres://cronphi:cronphi@localhost:5432/cronphi_e2e?sslmode=disable
+e2e: web-build  ## browser end-to-end tests against E2E_DATABASE_URL (schema is dropped!)
+	cd web && E2E_DATABASE_URL="$(E2E_DATABASE_URL)" npx playwright test
