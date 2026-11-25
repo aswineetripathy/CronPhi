@@ -100,6 +100,7 @@ func serve(ctx context.Context, cfg *config.Config, d *db.DB) error {
 	defer stopTailer()
 	tailerDone := make(chan error, 1)
 	go func() { tailerDone <- a.Tailer.Run(tailerCtx) }()
+	go a.RunSweeper(tailerCtx)
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

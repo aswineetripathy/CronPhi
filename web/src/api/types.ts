@@ -1,0 +1,319 @@
+// Types mirror the Go API's JSON exactly. Money is integer minor units (paise) everywhere.
+
+export type UUID = string;
+
+export interface ApiErrorBody {
+  error: { code: string; message: string; details?: Record<string, unknown> };
+}
+
+// ---------------------------------------------------------------- menu
+
+export type Diet = "veg" | "non_veg" | "vegan" | "egg";
+
+export interface Modifier {
+  id: UUID;
+  group_id: UUID;
+  name: string;
+  price_delta: number;
+  available: boolean;
+  sort: number;
+}
+
+export interface ModifierGroup {
+  id: UUID;
+  item_id: UUID;
+  name: string;
+  min: number;
+  max: number;
+  sort: number;
+  modifiers: Modifier[];
+}
+
+export interface MenuItem {
+  id: UUID;
+  category_id: UUID;
+  name: string;
+  description: string;
+  price: number;
+  tax_class_id: UUID;
+  diet: Diet;
+  spice_level: number;
+  prep_minutes: number;
+  image_url: string;
+  available: boolean;
+  available_now: boolean;
+  price_version: number;
+  sort: number;
+  modifier_groups: ModifierGroup[];
+}
+
+export interface MenuCategory {
+  id: UUID;
+  name: string;
+  sort: number;
+  available_from: string | null;
+  available_to: string | null;
+  available_now: boolean;
+  items: MenuItem[];
+}
+
+export interface Menu {
+  currency: string;
+  generated_at: string;
+  categories: MenuCategory[];
+}
+
+// ---------------------------------------------------------------- tables & seating
+
+export interface GuestTable {
+  id: UUID;
+  number: string;
+  area: string;
+  state: TableState;
+  session_active: boolean;
+  session_id: UUID | null;
+}
+
+export interface PickerArea {
+  name: string;
+  tables: { id: UUID; number: string; session_active: boolean }[];
+}
+
+export type SeatRequestStatus = "pending" | "confirmed" | "rejected" | "moved" | "expired";
+
+export interface SeatRequest {
+  id: UUID;
+  table_id: UUID;
+  table_number?: string;
+  party_size: number;
+  guest_name: string | null;
+  status: SeatRequestStatus;
+  reason: string | null;
+  moved_to_table_id: UUID | null;
+  session_id: UUID | null;
+  expires_at: string;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export type TableState = "empty" | "reserved" | "booked";
+export type SessionStatus = "active" | "bill_requested" | "closed";
+
+export interface DeviceView {
+  device_id: UUID;
+  verified: boolean;
+  verified_at: string | null;
+  failed_pins: number;
+  locked_until: string | null;
+  joined_at: string;
+}
+
+export interface SessionView {
+  id: UUID;
+  table_id: UUID;
+  table_number: string;
+  party_size: number;
+  status: SessionStatus;
+  opened_at: string;
+  allergies: string | null;
+  pin?: string;
+  pin_version?: number;
+  devices?: DeviceView[];
+}
+
+// ---------------------------------------------------------------- ordering
+
+export interface CartLineInput {
+  menu_item_id: UUID;
+  qty: number;
+  modifier_ids: UUID[];
+  note: string;
+  price_version: number;
+}
+
+export interface PricedModifier {
+  modifier_id: UUID;
+  name: string;
+  price_delta: number;
+}
+
+export interface PricedLine {
+  index: number;
+  menu_item_id: UUID;
+  name: string;
+  qty: number;
+  unit_price: number;
+  modifiers: PricedModifier[];
+  note: string;
+  line_total: number;
+  price_version: number;
+}
+
+export type ProblemReason = "item_unavailable" | "price_changed" | "invalid_modifiers" | "price_version_required";
+
+export interface LineProblem {
+  index: number;
+  menu_item_id: UUID;
+  reason: ProblemReason;
+  message: string;
+  current_price_version?: number;
+  current_price?: number;
+}
+
+export interface Quote {
+  lines: PricedLine[];
+  problems: LineProblem[];
+  subtotal: number;
+  ok: boolean;
+  note: string;
+}
+
+export type ItemStatus = "pending" | "sent" | "preparing" | "ready" | "served" | "voided";
+
+export interface OrderItem {
+  id: UUID;
+  menu_item_id: UUID;
+  name: string;
+  qty: number;
+  unit_price: number;
+  modifiers: PricedModifier[];
+  note: string;
+  status: ItemStatus;
+  line_total: number;
+  prep_minutes: number;
+  void_reason?: string | null;
+}
+
+export interface Order {
+  id: UUID;
+  session_id: UUID;
+  table_id: UUID;
+  table_number: string;
+  party_size: number;
+  round_no: number | null;
+  source: "guest" | "waiter";
+  status: "pending_pin" | "confirmed" | "expired" | "completed";
+  placed_by_device?: UUID;
+  placed_by_staff?: UUID;
+  first_from_device: boolean;
+  add_on: boolean;
+  allergies: string | null;
+  created_at: string;
+  confirmed_at: string | null;
+  expires_at?: string | null;
+  items: OrderItem[];
+}
+
+export interface PlaceResult {
+  status: "confirmed" | "pin_required";
+  order: Order;
+  replayed: boolean;
+}
+
+export interface BillLine {
+  order_item_id: UUID;
+  round_no: number;
+  name: string;
+  qty: number;
+  unit_price: number;
+  modifier_total: number;
+  modifiers: string[];
+  tax_class: string;
+  tax_rate_bp: number;
+  voided: boolean;
+  void_reason?: string;
+  total: number;
+}
+
+export interface Bill {
+  lines: BillLine[];
+  subtotal: number;
+  discounts: { kind: string; value: number; reason: string; amount: number }[];
+  discount_total: number;
+  taxes: { tax_class_id: UUID; name: string; rate_bp: number; taxable: number; amount: number }[];
+  tax_total: number;
+  round_off: number;
+  grand_total: number;
+  paid: number;
+  balance: number;
+}
+
+export interface GuestSession {
+  session: SessionView;
+  verified: boolean;
+  rounds: Order[];
+  bill: Bill | null;
+  my_pending: Order[];
+}
+
+export interface StaffSession {
+  session: SessionView;
+  rounds: Order[];
+  waiting_for_pin: Order[];
+  bill: Bill;
+}
+
+// ---------------------------------------------------------------- waiter floor
+
+export interface Badges {
+  seat_requests: number;
+  pin_lockouts: number;
+  pending_pin_orders: number;
+  bill_requested: boolean;
+}
+
+export interface TableTile {
+  id: UUID;
+  number: string;
+  capacity: number;
+  state: TableState;
+  version: number;
+  reservation: { name?: string; party_size?: number; time?: string } | null;
+  session: {
+    id: UUID;
+    party_size: number;
+    status: SessionStatus;
+    seated_at: string;
+    verified_devices: number;
+    has_allergies: boolean;
+  } | null;
+  badges: Badges;
+}
+
+export interface ActionItem {
+  kind: "seat_request" | "pin_lockout" | "pending_pin" | "bill_requested";
+  id: UUID;
+  table_id: UUID;
+  table_number: string;
+  session_id?: UUID;
+  device_id?: UUID;
+  since: string;
+}
+
+export interface FloorSnapshot {
+  seq: number;
+  generated_at: string;
+  areas: { id: UUID; name: string; tables: TableTile[] }[];
+  needs_action: ActionItem[];
+  seat_requests: SeatRequest[];
+}
+
+export interface StaffLogin {
+  access_token: string;
+  token_type: "Bearer";
+  expires_in: number;
+  expires_at: string;
+  outlet_id: UUID;
+  staff: { id: UUID; name: string; roles: string[] };
+  mfa: boolean;
+}
+
+// ---------------------------------------------------------------- live events
+
+export interface LiveEvent {
+  type: string;
+  seq: number;
+  topic: string;
+  data: Record<string, unknown>;
+  ts: string;
+}

@@ -80,18 +80,20 @@ type Device struct {
 }
 
 type DiningTable struct {
-	ID          uuid.UUID
-	OutletID    uuid.UUID
-	Number      string
-	AreaID      uuid.UUID
-	Capacity    int32
-	QrCode      string
-	State       string
-	Version     int32
-	Reservation json.RawMessage
-	ArchivedAt  *time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID             uuid.UUID
+	OutletID       uuid.UUID
+	Number         string
+	AreaID         uuid.UUID
+	Capacity       int32
+	QrCode         string
+	State          string
+	Version        int32
+	Reservation    json.RawMessage
+	ArchivedAt     *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	StateChangedBy *uuid.UUID
+	StateChangedAt *time.Time
 }
 
 type Discount struct {
@@ -204,6 +206,7 @@ type Order struct {
 	AllergyAckAt      *time.Time
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+	RequestHash       []byte
 }
 
 type OrderItem struct {
@@ -229,6 +232,7 @@ type OrderItem struct {
 	VoidedAt            *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+	LineNo              int32
 }
 
 type OrderItemModifier struct {

@@ -17,6 +17,8 @@ import (
 const (
 	MaxPrice      = 100_000_000 // ₹10,00,000
 	MaxPriceDelta = 10_000_000  // ±₹1,00,000
+
+	DefaultPrepMinutes = 15 // K-05
 )
 
 // ---------------------------------------------------------------- views
@@ -130,10 +132,11 @@ type ItemInput struct {
 	TaxClassID  uuid.UUID `json:"tax_class_id" validate:"required"`
 	Diet        string    `json:"diet" validate:"required,oneof=veg non_veg vegan egg"`
 	SpiceLevel  int16     `json:"spice_level" validate:"min=0,max=5"`
-	PrepMinutes int32     `json:"prep_minutes" validate:"min=1,max=240"`
-	ImageURL    string    `json:"image_url" validate:"omitempty,max=1000,http_url"`
-	Available   *bool     `json:"available"`
-	Sort        int32     `json:"sort"`
+	// PrepMinutes is the item's target prep time; omitted means the default of 15 (K-05).
+	PrepMinutes int32  `json:"prep_minutes" validate:"omitempty,min=1,max=240"`
+	ImageURL    string `json:"image_url" validate:"omitempty,max=1000,http_url"`
+	Available   *bool  `json:"available"`
+	Sort        int32  `json:"sort"`
 }
 
 type ItemPatch struct {
@@ -231,4 +234,9 @@ func inWindow(from, to pgtype.Time, t time.Time) bool {
 		return us >= from.Microseconds && us < to.Microseconds
 	}
 	return us >= from.Microseconds || us < to.Microseconds
+}
+
+// CategoryOpen reports whether category c is orderable at t (t in the outlet's time zone).
+func CategoryOpen(c dbgen.MenuCategory, t time.Time) bool {
+	return inWindow(c.AvailableFrom, c.AvailableTo, t)
 }

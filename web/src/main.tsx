@@ -1,0 +1,54 @@
+import { StrictMode, Suspense, lazy } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { Home, TableEntry, Waiting } from "./guest/Entry";
+import { CartTab } from "./guest/CartTab";
+import { MenuTab } from "./guest/MenuTab";
+import { BillTab, OrdersTab } from "./guest/OrdersTab";
+import { SessionShell } from "./guest/Session";
+import "./styles.css";
+
+// The waiter app is a separate chunk: guests never download it.
+const WaiterApp = lazy(() => import("./waiter/WaiterApp"));
+
+function NotFound() {
+  return (
+    <main className="page">
+      <h1>Page not found</h1>
+      <a href="/">Go to the start</a>
+    </main>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/t/:code" element={<TableEntry />} />
+        <Route path="/pick/:tableId" element={<TableEntry />} />
+        <Route path="/wait/:id" element={<Waiting />} />
+        <Route path="/s/:sid" element={<SessionShell />}>
+          <Route index element={<MenuTab />} />
+          <Route path="cart" element={<CartTab />} />
+          <Route path="orders" element={<OrdersTab />} />
+          <Route path="bill" element={<BillTab />} />
+        </Route>
+        <Route
+          path="/waiter/*"
+          element={
+            <Suspense fallback={<main className="page"><p aria-busy="true">Loading…</p></main>}>
+              <WaiterApp />
+            </Suspense>
+          }
+        />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </BrowserRouter>
+  </StrictMode>,
+);
+
+// PWA (5.6): cache the app shell and menu for weak Wi-Fi. Orders are never queued offline.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => void navigator.serviceWorker.register("/sw.js"));
+}
