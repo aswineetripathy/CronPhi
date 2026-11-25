@@ -8,8 +8,10 @@ import (
 
 	"github.com/aswineetripathy/cronphi/internal/admin"
 	"github.com/aswineetripathy/cronphi/internal/auth"
+	"github.com/aswineetripathy/cronphi/internal/billing"
 	"github.com/aswineetripathy/cronphi/internal/events"
 	"github.com/aswineetripathy/cronphi/internal/floor"
+	"github.com/aswineetripathy/cronphi/internal/kitchen"
 	"github.com/aswineetripathy/cronphi/internal/menu"
 	"github.com/aswineetripathy/cronphi/internal/ordering"
 	"github.com/aswineetripathy/cronphi/internal/platform/config"
@@ -30,6 +32,8 @@ type App struct {
 	Menu    *menu.Service
 	Floor   *floor.Service
 	Orders  *ordering.Service
+	Kitchen *kitchen.Service
+	Billing *billing.Service
 	Handler http.Handler
 }
 
@@ -49,6 +53,8 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	a.Menu = menu.NewService(d)
 	a.Floor = floor.NewService(d, cfg.PublicBaseURL, sealer, cfg.LookupKey)
 	a.Orders = ordering.NewService(d, a.Floor)
+	a.Kitchen = kitchen.NewService(d, a.Orders)
+	a.Billing = billing.NewService(d)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -82,6 +88,8 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	fh.RegisterFloor(mux)
 	admin.NewHandlers(a.Admin).Register(mux)
 	ordering.NewHandlers(a.Orders).Register(mux)
+	kitchen.NewHandlers(a.Kitchen, a.Orders).Register(mux)
+	billing.NewHandlers(a.Billing).Register(mux)
 
 	a.Handler = httpx.Chain(httpx.Routed(mux),
 		httpx.RequestMeta(cfg.TrustProxy),

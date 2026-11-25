@@ -5,12 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/aswineetripathy/cronphi/internal/audit"
-	"github.com/aswineetripathy/cronphi/internal/billing"
+	"github.com/aswineetripathy/cronphi/internal/billing/calc"
 	"github.com/aswineetripathy/cronphi/internal/events"
 	"github.com/aswineetripathy/cronphi/internal/floor"
 	"github.com/aswineetripathy/cronphi/internal/platform/db"
@@ -441,8 +442,8 @@ type GuestSession struct {
 	Session  floor.SessionView `json:"session"`
 	Verified bool              `json:"verified"`
 	// Rounds and Bill are only shown to PIN-verified devices.
-	Rounds []OrderView   `json:"rounds"`
-	Bill   *billing.Bill `json:"bill"`
+	Rounds []OrderView `json:"rounds"`
+	Bill   *calc.Bill  `json:"bill"`
 	// MyPending lists this device's orders waiting for the PIN.
 	MyPending []OrderView `json:"my_pending"`
 }
@@ -457,6 +458,9 @@ func (s *Service) GuestSessionView(ctx context.Context, outletID, sessionID, dev
 	sv, _, err := s.floor.LoadSession(ctx, q, outletID, sessionID, false)
 	if err != nil {
 		return GuestSession{}, err
+	}
+	if sv.Status == floor.SessionClosed {
+		sv.Allergies = nil // health data leaves guest-facing views when the session closes (10.2)
 	}
 	d, err := loadSessionData(ctx, q, outletID, sessionID)
 	if err != nil {
@@ -481,7 +485,10 @@ type StaffSession struct {
 	Session       floor.SessionView `json:"session"`
 	Rounds        []OrderView       `json:"rounds"`
 	WaitingForPIN []OrderView       `json:"waiting_for_pin"`
-	Bill          billing.Bill      `json:"bill"`
+	Bill          calc.Bill         `json:"bill"`
+	Payments      []StaffPayment    `json:"payments"`
+	// BillNumber is set once the session is closed.
+	BillNumber *string `json:"bill_number"`
 }
 
 // StaffSessionView is the waiter's table screen (W-23, W-30, W-40): PIN, devices, allergies,
@@ -497,5 +504,27 @@ func (s *Service) StaffSessionView(ctx context.Context, outletID, sessionID uuid
 		return StaffSession{}, err
 	}
 	rounds, waiting := d.rounds()
-	return StaffSession{Session: sv, Rounds: rounds, WaitingForPIN: waiting, Bill: d.bill()}, nil
+	out := StaffSession{Session: sv, Rounds: rounds, WaitingForPIN: waiting, Bill: d.bill(), Payments: []StaffPayment{}}
+	pays, err := q.ListSessionPayments(ctx, sessionID)
+	if err != nil {
+		return StaffSession{}, err
+	}
+	for _, p := range pays {
+		out.Payments = append(out.Payments, StaffPayment{ID: p.ID, Method: p.Method, Amount: p.Amount, Reference: p.Reference, At: p.CreatedAt})
+	}
+	if b, err := q.GetBillBySession(ctx, dbgen.GetBillBySessionParams{OutletID: outletID, SessionID: sessionID}); err == nil {
+		n := fmt.Sprintf("%s/%06d", b.FinancialYear, b.BillNo)
+		out.BillNumber = &n
+	} else if !db.IsNotFound(err) {
+		return StaffSession{}, err
+	}
+	return out, nil
+}
+
+type StaffPayment struct {
+	ID        uuid.UUID `json:"id"`
+	Method    string    `json:"method"`
+	Amount    int64     `json:"amount"`
+	Reference string    `json:"reference"`
+	At        time.Time `json:"at"`
 }

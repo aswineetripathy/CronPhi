@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aswineetripathy/cronphi/internal/platform/db/dbgen"
+	"github.com/aswineetripathy/cronphi/internal/platform/outlet"
 )
 
 // ---------------------------------------------------------------- waiter floor (W-01..W-03, W-05)
@@ -20,7 +21,17 @@ type Snapshot struct {
 	Areas        []SnapshotArea    `json:"areas"`
 	NeedsAction  []ActionItem      `json:"needs_action"`
 	SeatRequests []SeatRequestView `json:"seat_requests"`
+	Kitchen      KitchenStatus     `json:"kitchen"`
 }
+
+// KitchenStatus drives the waiter's "Kitchen screen offline" warning (10.5).
+type KitchenStatus struct {
+	Online   bool       `json:"online"`
+	LastSeen *time.Time `json:"last_seen"`
+}
+
+// kitchenOfflineAfter: the KDS heartbeats every 15 s.
+const kitchenOfflineAfter = 60 * time.Second
 
 type SnapshotArea struct {
 	ID     uuid.UUID   `json:"id"`
@@ -49,6 +60,7 @@ type TileSession struct {
 }
 
 type Badges struct {
+	ReadyItems       int  `json:"ready_items"`
 	SeatRequests     int  `json:"seat_requests"`
 	PINLockouts      int  `json:"pin_lockouts"`
 	PendingPINOrders int  `json:"pending_pin_orders"`
@@ -57,7 +69,7 @@ type Badges struct {
 
 // ActionItem is one entry of the "Needs action" list, oldest first (W-03).
 type ActionItem struct {
-	Kind        string     `json:"kind"` // seat_request | pin_lockout | pending_pin | bill_requested
+	Kind        string     `json:"kind"` // seat_request | items_ready | pin_lockout | pending_pin | bill_requested | open_after_closing
 	ID          uuid.UUID  `json:"id"`
 	TableID     uuid.UUID  `json:"table_id"`
 	TableNumber string     `json:"table_number"`
@@ -99,6 +111,27 @@ func (s *Service) Floor(ctx context.Context, outletID uuid.UUID) (Snapshot, erro
 	requests, err := q.ListPendingSeatRequests(ctx, outletID)
 	if err != nil {
 		return snap, err
+	}
+	ready, err := q.ListReadyItemsByTable(ctx, outletID)
+	if err != nil {
+		return snap, err
+	}
+	if ls, err := q.KitchenLastSeen(ctx, outletID); err != nil {
+		return snap, err
+	} else if ls.After(time.Unix(0, 0)) { // epoch = no kitchen screen has ever checked in
+		snap.Kitchen = KitchenStatus{Online: time.Since(ls) < kitchenOfflineAfter, LastSeen: &ls}
+	}
+	o, err := q.GetOutlet(ctx, outletID)
+	if err != nil {
+		return snap, err
+	}
+	st, err := outlet.ParseSettings(o.Settings)
+	if err != nil {
+		return snap, err
+	}
+	loc, err := time.LoadLocation(o.Timezone)
+	if err != nil {
+		loc = time.UTC
 	}
 
 	numbers := map[uuid.UUID]string{}
@@ -143,7 +176,17 @@ func (s *Service) Floor(ctx context.Context, outletID uuid.UUID) (Snapshot, erro
 		sid := o.SessionID
 		snap.NeedsAction = append(snap.NeedsAction, ActionItem{Kind: "pending_pin", ID: o.ID, TableID: o.TableID, TableNumber: numbers[o.TableID], SessionID: &sid, DeviceID: o.PlacedByDevice, Since: o.CreatedAt})
 	}
+	for _, r := range ready {
+		badge(r.TableID).ReadyItems = int(r.N)
+		snap.NeedsAction = append(snap.NeedsAction, ActionItem{Kind: "items_ready", ID: r.TableID, TableID: r.TableID, TableNumber: numbers[r.TableID], Since: r.Since})
+	}
+	afterClosing := pastClosing(st.ClosingTime, now.In(loc))
 	for _, se := range sessions {
+		// At closing time managers get the list of open sessions; nothing closes by itself (10.5).
+		if afterClosing || now.Sub(se.CreatedAt) > 12*time.Hour {
+			sid := se.ID
+			snap.NeedsAction = append(snap.NeedsAction, ActionItem{Kind: "open_after_closing", ID: se.ID, TableID: se.TableID, TableNumber: numbers[se.TableID], SessionID: &sid, Since: se.CreatedAt})
+		}
 		if se.Status == SessionBillRequested {
 			badge(se.TableID).BillRequested = true
 			sid := se.ID
@@ -200,4 +243,17 @@ func (s *Service) GuestTables(ctx context.Context, outletID uuid.UUID) ([]Picker
 		a.Tables = append(a.Tables, PickerTable{ID: r.ID, Number: r.Number, SessionActive: r.SessionActive})
 	}
 	return out, nil
+}
+
+// pastClosing reports whether local time t is within 6 h after the outlet's closing time (HH:MM),
+// handling closing times after midnight.
+func pastClosing(closing string, t time.Time) bool {
+	c, err := time.Parse("15:04", closing)
+	if err != nil {
+		return false
+	}
+	closeMin := c.Hour()*60 + c.Minute()
+	nowMin := t.Hour()*60 + t.Minute()
+	diff := (nowMin - closeMin + 24*60) % (24 * 60)
+	return diff < 6*60
 }

@@ -13,6 +13,7 @@ export interface Seed {
   qrT2: string;
   waiterPhone: string;
   waiterPin: string;
+  kdsToken: string;
   pid: number;
 }
 
@@ -94,6 +95,9 @@ export default async function globalSetup() {
   const t2 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T2", area_id: area.id, capacity: 2 });
   const w = await api<{ secrets: { pin: string } }>("POST", "/api/v1/admin/staff", t, { name: "Ravi", phone: "+919800000009", roles: ["waiter"] });
 
-  const seed: Seed = { qrT1: t1.qr_code!, qrT2: t2.qr_code!, waiterPhone: "+919800000009", waiterPin: w.secrets.pin, pid: proc.pid! };
+  const kds = await api<{ device_token: string }>("POST", "/api/v1/admin/devices", t, { kind: "kds", name: "Kitchen" });
+  const seed: Seed = {
+    qrT1: t1.qr_code!, qrT2: t2.qr_code!, waiterPhone: "+919800000009", waiterPin: w.secrets.pin, kdsToken: kds.device_token, pid: proc.pid!,
+  };
   writeFileSync(join(stateDir, "seed.json"), JSON.stringify(seed));
 }

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage } from "../api/client";
 import type { Menu } from "../api/types";
 import { ErrorAlert } from "../components/ui";
-import { useDebounced, useLive } from "../live/useLive";
+import { useDebounced } from "../live/useLive";
+import { useStaffEvents } from "./live";
 import { waiterApi } from "./api";
 import { useAuth } from "./auth";
 
@@ -22,15 +23,7 @@ export function MenuPage() {
   }, [api]);
   useEffect(() => void load(), [load]);
   const reload = useDebounced(load, 200);
-  useLive({
-    enabled: true,
-    protocolAuth: auth.protocolAuth,
-    poll: api.poll,
-    since: null,
-    onEvent: (e) => e.type.startsWith("menu") && reload(),
-    onResync: reload,
-    onAuthExpired: auth.refresh,
-  });
+  useStaffEvents((e) => e.type.startsWith("menu") && reload(), reload);
 
   const toggle = async (id: string, available: boolean) => {
     setBusy(id);
