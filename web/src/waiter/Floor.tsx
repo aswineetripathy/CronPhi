@@ -136,7 +136,6 @@ export function Floor() {
                   key={t.id}
                   className={`tile tile-${t.state}`}
                   onClick={() => (t.session ? nav(`/waiter/sessions/${t.session.id}`) : setDialog({ kind: "table", tile: t }))}
-                  aria-label={`Table ${t.number}, ${stateLabel[t.state]}`}
                 >
                   <div className="spread">
                     <span className="num">{t.number}</span>

@@ -45,7 +45,7 @@ test("guest is seated and places a confirmed order; add-ons and 86 flow live", a
   expect(pin).toMatch(/^\d{4}$/);
 
   // The guest's screen moves to the menu by itself (C-04).
-  await expect(guest.getByRole("button", { name: /Masala Dosa, ₹180\.00/ })).toBeVisible();
+  await expect(guest.getByRole("button", { name: /Masala Dosa.*₹180\.00/ })).toBeVisible();
   await expect(guest.getByText("PIN needed at your first order")).toBeVisible();
 
   // Item detail: required size, a note, quantity (C-12).
@@ -97,7 +97,7 @@ test("guest is seated and places a confirmed order; add-ons and 86 flow live", a
 
   // Add-on round from the verified phone: no PIN this time (C-34, B-03).
   await guest.getByRole("link", { name: "Menu" }).click();
-  await guest.getByRole("button", { name: /Cola, ₹90\.00/ }).click();
+  await guest.getByRole("button", { name: /Cola.*₹90\.00/ }).click();
   await guest.getByRole("dialog", { name: "Cola" }).getByRole("button", { name: "Add to cart" }).click();
   await guest.getByRole("link", { name: /Cart/ }).click();
   await guest.getByRole("button", { name: "Place order" }).click();
@@ -113,10 +113,10 @@ test("guest is seated and places a confirmed order; add-ons and 86 flow live", a
 
   // The waiter 86s Cola; the guest's menu greys it out live (W-34, C-11).
   await waiter.getByRole("link", { name: "Menu" }).click();
-  await waiter.getByRole("button", { name: "Mark Cola not available" }).click();
+  await waiter.getByRole("button", { name: "86 it — Cola" }).click();
   await expect(waiter.getByText("86'd (not available)")).toBeVisible();
   await guest.getByRole("link", { name: "Menu" }).click();
-  await expect(guest.getByRole("button", { name: /Cola, ₹90\.00, not available/ })).toBeDisabled();
+  await expect(guest.getByRole("button", { name: /Cola.*₹90\.00.*Not available/ })).toBeDisabled();
 
   // The PIN never appears on the guest's phone.
   expect(await guest.content()).not.toContain(`>${pin}<`);

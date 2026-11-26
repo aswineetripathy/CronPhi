@@ -34,6 +34,36 @@ type env struct {
 	srv    *httptest.Server
 	app    *app.App
 	secret string // admin TOTP secret
+	cfg    *config.Config
+	db     *db.DB
+}
+
+// instance is an extra server process on the same database (multi-instance and restart tests).
+type instance struct {
+	srv  *httptest.Server
+	stop func() // like SIGTERM: sockets get "going away", then the listener closes
+}
+
+func (e *env) newInstance() *instance {
+	e.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	a, err := app.New(ctx, e.cfg, e.db)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	go func() { _ = a.Tailer.Run(ctx) }()
+	srv := httptest.NewServer(a.Handler)
+	in := &instance{srv: srv}
+	var once sync.Once
+	in.stop = func() {
+		once.Do(func() {
+			cancel()
+			srv.CloseClientConnections()
+			srv.Close()
+		})
+	}
+	e.t.Cleanup(in.stop)
+	return in
 }
 
 func setup(t *testing.T) *env {
@@ -78,14 +108,18 @@ func setup(t *testing.T) *env {
 	if _, err := a.Admin.Bootstrap(ctx, admin.BootstrapInput{OutletName: "x", Timezone: "UTC", Currency: "INR", AdminName: "x", AdminEmail: "x@y.z", AdminPassword: "0123456789"}); err == nil {
 		t.Fatal("second bootstrap must be refused")
 	}
-	return &env{t: t, srv: srv, app: a, secret: res.Secrets.TOTPSecret}
+	return &env{t: t, srv: srv, app: a, secret: res.Secrets.TOTPSecret, cfg: cfg, db: d}
 }
 
 type client struct {
 	e     *env
 	authz string
 	http  *http.Client
+	base  string // another instance's URL; default e.srv
 }
+
+// on returns a copy of the client talking to another server instance.
+func (c *client) on(base string) *client { cc := *c; cc.base = base; return &cc }
 
 func (e *env) client(authz string) *client {
 	jar, _ := cookiejar.New(nil)
@@ -116,12 +150,25 @@ func (r resp) errCode(t *testing.T) string {
 
 func (c *client) do(method, path string, body any, hdr ...string) resp {
 	c.e.t.Helper()
+	r, err := c.doErr(method, path, body, hdr...)
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	return r
+}
+
+// doErr returns transport errors instead of failing the test (an instance may have been stopped).
+func (c *client) doErr(method, path string, body any, hdr ...string) (resp, error) {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, c.e.srv.URL+path, rd)
+	base := c.base
+	if base == "" {
+		base = c.e.srv.URL
+	}
+	req, _ := http.NewRequest(method, base+path, rd)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -133,11 +180,11 @@ func (c *client) do(method, path string, body any, hdr ...string) resp {
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		c.e.t.Fatal(err)
+		return resp{}, err
 	}
 	defer res.Body.Close()
-	b, _ := io.ReadAll(res.Body)
-	return resp{Status: res.StatusCode, Header: res.Header, Body: b}
+	b, err := io.ReadAll(res.Body)
+	return resp{Status: res.StatusCode, Header: res.Header, Body: b}, err
 }
 
 func (c *client) must(status int, method, path string, body any, hdr ...string) map[string]any {
@@ -192,7 +239,13 @@ func (w *wsClient) rawLog() string {
 
 func (e *env) ws(authz string, query string, viaSubprotocol bool) *wsClient {
 	e.t.Helper()
-	url := "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/ws" + query
+	return e.wsTo(e.srv.URL, authz, query, viaSubprotocol)
+}
+
+// wsTo connects to a specific server instance.
+func (e *env) wsTo(base, authz string, query string, viaSubprotocol bool) *wsClient {
+	e.t.Helper()
+	url := "ws" + strings.TrimPrefix(base, "http") + "/ws" + query
 	opts := &websocket.DialOptions{Subprotocols: []string{"cronphi.v1"}}
 	if viaSubprotocol {
 		scheme, cred, _ := strings.Cut(authz, " ")

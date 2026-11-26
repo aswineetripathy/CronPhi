@@ -99,7 +99,9 @@ export function SessionPage() {
         </div>
       )}
       <main className="page wide stack">
-        <Link to="/waiter">← Floor</Link>
+        <Link className="btn" to="/waiter" style={{ alignSelf: "flex-start" }}>
+          ← Floor
+        </Link>
         <div className="spread">
           <h1>Table {s.table_number}</h1>
           <span className="muted">

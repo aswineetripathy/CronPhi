@@ -1,14 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Outlet, useParams } from "react-router-dom";
-import { ApiError, errorMessage } from "../api/client";
+import { ApiError, NetworkError, errorMessage } from "../api/client";
 import type { GuestSession, Menu } from "../api/types";
 import { BillView, ErrorAlert } from "../components/ui";
 import { type Cart, emptyCart } from "../lib/cart";
-import { clearAllergyAsked, clearStoredSession, setStoredSession } from "../lib/device";
+import { clearAllergyAsked, clearStoredSession, getStoredSession, setStoredSession } from "../lib/device";
 import { downloadFile } from "../lib/download";
 import { kvDelete, kvGet, kvSet } from "../lib/kv";
 import { useDebounced, useLive } from "../live/useLive";
-import { guest, guestHeader, guestProtocolAuth } from "./api";
+import { guest, guestApi, guestHeader, guestProtocolAuth } from "./api";
+import { TrainingBanner } from "../components/TrainingBanner";
 import type { BillDoc } from "../api/types";
 
 interface SessionCtx {
@@ -38,6 +39,7 @@ export function SessionShell() {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [cart, setCartState] = useState<Cart>(emptyCart);
   const [ended, setEnded] = useState<null | "closed" | "gone">(null);
+  const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadSession = useCallback(async () => {
@@ -45,12 +47,17 @@ export function SessionShell() {
       const s = await guest.session(sessionId);
       setData(s);
       setError(null);
+      setOffline(false);
       setStoredSession({ id: s.session.id, table_number: s.session.table_number });
       if (s.session.status === "closed") setEnded("closed");
     } catch (e) {
       if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
         clearStoredSession();
         setEnded("gone");
+      } else if (e instanceof NetworkError) {
+        // Weak Wi-Fi (5.6): keep showing what we had, or at least the cached menu for this table.
+        setOffline(true);
+        setData((prev) => prev ?? offlinePlaceholder(sessionId));
       } else setError(errorMessage(e));
     }
   }, [sessionId]);
@@ -94,6 +101,14 @@ export function SessionShell() {
     },
   });
 
+  // Back on line after showing the saved menu: fetch the real session and menu again.
+  useEffect(() => {
+    if (live.status === "live" && offline) {
+      reloadSession();
+      reloadMenu();
+    }
+  }, [live.status, offline, reloadSession, reloadMenu]);
+
   const value = useMemo(
     () => (data ? { sessionId, data, menu, cart, setCart, reload: reloadSession } : null),
     [sessionId, data, menu, cart, setCart, reloadSession],
@@ -122,11 +137,12 @@ export function SessionShell() {
   const count = cart.entries.reduce((n, e) => n + e.qty, 0);
   return (
     <Ctx.Provider value={value}>
-      {live.status === "offline" && (
+      {(live.status === "offline" || offline) && (
         <div className="banner-offline" role="status">
-          Reconnecting… order status may be out of date
+          {offline ? "No connection — showing the saved menu. Orders can’t be sent until you’re back online." : "Reconnecting… order status may be out of date"}
         </div>
       )}
+      <TrainingBanner api={guestApi} />
       <header className="topbar spread">
         <strong>Table {value.data.session.table_number}</strong>
         {!value.data.verified && <span className="small muted">PIN needed at your first order</span>}
@@ -186,4 +202,24 @@ function ThankYou({ sessionId }: { sessionId: string }) {
       </Link>
     </main>
   );
+}
+
+/** What we know about this table without the network: enough to browse the cached menu. */
+function offlinePlaceholder(sessionId: string): GuestSession {
+  const stored = getStoredSession();
+  return {
+    session: {
+      id: sessionId,
+      table_id: "",
+      table_number: stored?.id === sessionId ? stored.table_number : "",
+      party_size: 0,
+      status: "active",
+      opened_at: new Date().toISOString(),
+      allergies: null,
+    },
+    verified: false,
+    rounds: [],
+    bill: null,
+    my_pending: [],
+  };
 }

@@ -70,6 +70,9 @@ func WritePDF(d Doc, guest bool, w io.Writer) error {
 	if d.Final {
 		title = "TAX INVOICE  No. " + d.Number
 	}
+	if d.Training {
+		title = "TRAINING - NOT A BILL  " + d.Number
+	}
 	pdf.CellFormat(width, 6, title, "", 1, "C", false, 0, "")
 	pdf.SetFont("Helvetica", "", 9)
 	when := d.OpenedAt

@@ -2,8 +2,62 @@
 
 The table-ordering system described in [PRD.md](PRD.md): a Go backend (a modular monolith on
 PostgreSQL) and React front-ends for guests, waiters and the kitchen. Phases 0 (Foundations),
-1 (floor and ordering) and **2 (kitchen and billing)** are built (PRD §11.1). Next is Phase 3
-(hardening); the admin console UI is not built yet (its APIs are).
+1 (floor and ordering), 2 (kitchen and billing) and **3 (hardening)** are built (PRD §11.1). Next is
+Phase 4, the pilot. The admin console UI isn't built yet; its APIs are.
+
+## Phase 3 status (hardening)
+
+**Exit criterion:** "All NFR targets met in test". Every §10.1 target that can be tested is met:
+
+| PRD §10.1 target | Result | How it's tested |
+| --- | --- | --- |
+| Capacity: 100 tables, 600 guest phones, 20 staff devices, 6 KDS screens | 626 of 626 live connections, 0 errors | `make loadtest` (`cmd/loadtest`) |
+| Order confirmed → on KDS: p95 < 2 s, p99 < 5 s | **p95 22 ms, p99 37 ms**, max 84 ms over 10,338 deliveries (1,723 orders × 6 screens) | `make loadtest` (3 min, about 9.6 orders/s) |
+| No confirmed order lost | 0 orders missing from any KDS under load; 0 lost across a rolling deploy and an instance dying mid-service | `make loadtest`, `TestRollingRestartLosesNothing` |
+| API p95 < 300 ms (non-report endpoints) | **40 ms** over 79,599 requests (worst endpoint p95: KDS board 75 ms) | `make loadtest` |
+| Menu on 4G: first visit < 3 s to interactive; repeat < 1 s | **2.2 s** first visit and **0.3 s** repeat, on slow 4G (1.6 Mbps, 150 ms round trips) with 4× CPU slowdown | `web/e2e/perf.spec.ts` |
+| Zero-downtime rolling deploys; clients reconnect and replay | KDS on a stopped instance reconnects to another and replays exactly once, in order; phones retry on another instance with the same key and nothing duplicates | `TestRollingRestartLosesNothing` (three instances, one database) |
+| Uptime 99.9%; RPO 5 min / RTO 30 min | Operational: needs the production setup (health checks, PITR) | `/healthz`, `/readyz` |
+
+The load test drives a real server through a whole service, with every device behaving like the
+real apps:
+- **Guests:** they order rounds, PIN first, and reload their views on live events.
+- **Waiters:** they refresh the floor and serve ready food.
+- **Kitchen screens:** they reload on events; one chef acknowledges allergies and starts and
+  finishes tickets.
+
+At about 9.6 orders a second it is several times busier than a real 100-table dinner. CI runs a
+60-second version on every pull request.
+
+The other Phase 3 work:
+- **Offline and reconnect** (`web/e2e/offline.spec.ts`):
+  - **Guest:** a lost connection keeps the cart, and the retry sends exactly once. After a reload
+    with no network, the service worker still shows the menu, marked as the saved menu; the screen
+    recovers by itself.
+  - **KDS:** a dropped connection shows the full-width OFFLINE bar, and a ticket placed meanwhile
+    appears on reconnect without anyone touching the screen (K-12).
+  - **Waiter:** "Reconnecting… showing data from HH:MM (N s ago)" (W-05).
+- **Security review:** see [SECURITY.md](SECURITY.md).
+  - **Authorization matrix:** every route against eight identities. It fails if a new route is
+    added without an entry.
+  - **Isolation:** outlet-isolation tests.
+  - **Static analysis:** gosec triage.
+  - **One real finding fixed:** one-time secrets could have been stored by the idempotency cache.
+- **Accessibility audit** (`web/e2e/a11y.spec.ts`): axe-core checks every screen of all three apps
+  against WCAG 2.2 AA, plus touch targets (44 px for guests, 48 px for staff, §10.3). The fixes were
+  visible labels matching accessible names (2.5.3) and a too-small "← Floor" target.
+- **Staff training mode** (`internal/training`):
+  - **Reset:** an admin calls `POST /api/v1/admin/training/reset` to create a training outlet that
+    copies the live menu and floor.
+  - **Credentials:** the reset issues trainee waiter and manager logins and a training kitchen-screen
+    token, all shown once.
+  - **Getting in:** trainees sign in with **Practice in training mode**.
+  - **Visibility:** every screen (waiter, kitchen, guest at a training table) shows a TRAINING banner.
+  - **Isolation:** practice orders and bills never touch the live kitchen, floor or bill numbers, and
+    training bills print as "TRAINING — NOT A BILL".
+  - **Resetting again:** a new reset cuts off the previous trainees and devices.
+  - **Admin APIs:** `GET /api/v1/admin/training` shows the current one; there's no admin console UI
+    yet.
 
 ## Phase 2 status
 
@@ -148,6 +202,8 @@ internal/menu         menu CRUD, GET /menu, 86
 internal/floor        areas, tables, QR codes, table state, seat requests, sessions, PINs, floor snapshot
 internal/ordering     cart pricing, placing orders, rounds, item lifecycle (serve, void, recall), session views
 internal/kitchen      KDS ticket board and routes
+internal/training     staff training mode (training outlet: copy, trainee logins, reset)
+cmd/loadtest          PRD 10.1 load test (scripts/loadtest.sh runs it against a fresh server)
 internal/billing      payments, closing, bill numbers, snapshots, PDF (arithmetic in billing/calc)
 internal/events       outbox, tailer, hub, /ws, /events
 internal/audit        append-only audit writer
@@ -196,6 +252,8 @@ response back, with `Idempotent-Replayed: true`.
 | `POST /api/v1/staff/sessions/{id}/payments` (`method`, `amount`, `reference`), `POST …/close` (`reason`, approval), `GET …/bill`, `GET …/bill.pdf` | Waiter, manager |
 | `GET /api/v1/kds/tickets[?view=recall]`, `POST /api/v1/kds/orders/{id}/ack-allergy`, `POST /api/v1/kds/order-items/status` (`item_ids`, `status`), `POST /api/v1/kds/orders/{id}/recall` (`reason`), `POST /api/v1/kds/heartbeat` | KDS device (or chef login) |
 | `GET /api/v1/guest/sessions/{id}/bill`, `GET …/bill.pdf` (after closing) | Guest who was at the table |
+| `GET /api/v1/outlet` (name, `training`) | Any signed-in app |
+| `GET /api/v1/staff/auth/training` (the training outlet for the login switch), `GET /api/v1/admin/training`, `POST /api/v1/admin/training/reset` | Anyone / Admin |
 | `GET /ws?since=<seq>`, `GET /api/v1/events?since=<seq>` | Staff, KDS, guest |
 | `GET /healthz`, `GET /readyz`; Prometheus on `METRICS_ADDR` | — |
 

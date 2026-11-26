@@ -11,9 +11,14 @@ const base = "http://127.0.0.1:18181";
 export interface Seed {
   qrT1: string;
   qrT2: string;
+  qrT3: string;
+  qrT4: string;
+  qrT5: string;
   waiterPhone: string;
   waiterPin: string;
   kdsToken: string;
+  /** Test-only admin TOTP secret, for tests that need admin APIs. */
+  adminSecret: string;
   pid: number;
 }
 
@@ -93,11 +98,14 @@ export default async function globalSetup() {
   const area = await api<Obj>("POST", "/api/v1/admin/areas", t, { name: "Indoor" });
   const t1 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T1", area_id: area.id, capacity: 4 });
   const t2 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T2", area_id: area.id, capacity: 2 });
+  const t3 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T3", area_id: area.id, capacity: 4 });
+  const t4 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T4", area_id: area.id, capacity: 4 });
+  const t5 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T5", area_id: area.id, capacity: 4 });
   const w = await api<{ secrets: { pin: string } }>("POST", "/api/v1/admin/staff", t, { name: "Ravi", phone: "+919800000009", roles: ["waiter"] });
 
   const kds = await api<{ device_token: string }>("POST", "/api/v1/admin/devices", t, { kind: "kds", name: "Kitchen" });
   const seed: Seed = {
-    qrT1: t1.qr_code!, qrT2: t2.qr_code!, waiterPhone: "+919800000009", waiterPin: w.secrets.pin, kdsToken: kds.device_token, pid: proc.pid!,
+    qrT1: t1.qr_code!, qrT2: t2.qr_code!, qrT3: t3.qr_code!, qrT4: t4.qr_code!, qrT5: t5.qr_code!, waiterPhone: "+919800000009", waiterPin: w.secrets.pin, kdsToken: kds.device_token, adminSecret: secret, pid: proc.pid!,
   };
   writeFileSync(join(stateDir, "seed.json"), JSON.stringify(seed));
 }
