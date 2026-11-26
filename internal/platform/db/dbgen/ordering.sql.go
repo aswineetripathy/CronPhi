@@ -13,11 +13,102 @@ import (
 	"github.com/google/uuid"
 )
 
+const approveOrder = `-- name: ApproveOrder :one
+UPDATE orders
+SET status = 'confirmed', round_no = $2, confirmed_at = now(), allergies_snapshot = $3,
+    decided_by = $4, decided_at = now()
+WHERE id = $1 AND status = 'pending_approval'
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
+`
+
+type ApproveOrderParams struct {
+	ID                uuid.UUID
+	RoundNo           *int32
+	AllergiesSnapshot json.RawMessage
+	DecidedBy         *uuid.UUID
+}
+
+func (q *Queries) ApproveOrder(ctx context.Context, arg ApproveOrderParams) (Order, error) {
+	row := q.db.QueryRow(ctx, approveOrder,
+		arg.ID,
+		arg.RoundNo,
+		arg.AllergiesSnapshot,
+		arg.DecidedBy,
+	)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.SessionID,
+		&i.RoundNo,
+		&i.Source,
+		&i.PlacedByDevice,
+		&i.PlacedByStaff,
+		&i.Status,
+		&i.IdempotencyKey,
+		&i.ConfirmedAt,
+		&i.ExpiresAt,
+		&i.AllergiesSnapshot,
+		&i.AllergyAckBy,
+		&i.AllergyAckAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RequestHash,
+		&i.AllergyAckByStaff,
+		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
+	)
+	return i, err
+}
+
+const awaitApproval = `-- name: AwaitApproval :one
+
+UPDATE orders SET status = 'pending_approval', expires_at = NULL
+WHERE id = $1 AND status = 'pending_pin'
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
+`
+
+// ------------------------------------------------------------ round approval (B-04)
+// A round that waited for the PIN, after Request bill, now waits for the waiter instead.
+func (q *Queries) AwaitApproval(ctx context.Context, id uuid.UUID) (Order, error) {
+	row := q.db.QueryRow(ctx, awaitApproval, id)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.SessionID,
+		&i.RoundNo,
+		&i.Source,
+		&i.PlacedByDevice,
+		&i.PlacedByStaff,
+		&i.Status,
+		&i.IdempotencyKey,
+		&i.ConfirmedAt,
+		&i.ExpiresAt,
+		&i.AllergiesSnapshot,
+		&i.AllergyAckBy,
+		&i.AllergyAckAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RequestHash,
+		&i.AllergyAckByStaff,
+		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
+	)
+	return i, err
+}
+
 const confirmPendingOrder = `-- name: ConfirmPendingOrder :one
 UPDATE orders
 SET status = 'confirmed', round_no = $2, confirmed_at = now(), expires_at = NULL, allergies_snapshot = $3
 WHERE id = $1 AND status = 'pending_pin'
-RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
 `
 
 type ConfirmPendingOrderParams struct {
@@ -49,6 +140,10 @@ func (q *Queries) ConfirmPendingOrder(ctx context.Context, arg ConfirmPendingOrd
 		&i.RequestHash,
 		&i.AllergyAckByStaff,
 		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
 	)
 	return i, err
 }
@@ -86,9 +181,9 @@ func (q *Queries) CountPendingPinOrders(ctx context.Context, outletID uuid.UUID)
 
 const createOrder = `-- name: CreateOrder :one
 INSERT INTO orders (outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status,
-                    idempotency_key, request_hash, confirmed_at, expires_at, allergies_snapshot)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at
+                    idempotency_key, request_hash, confirmed_at, expires_at, allergies_snapshot, tags)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
 `
 
 type CreateOrderParams struct {
@@ -104,6 +199,7 @@ type CreateOrderParams struct {
 	ConfirmedAt       *time.Time
 	ExpiresAt         *time.Time
 	AllergiesSnapshot json.RawMessage
+	Tags              []string
 }
 
 func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order, error) {
@@ -120,6 +216,7 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		arg.ConfirmedAt,
 		arg.ExpiresAt,
 		arg.AllergiesSnapshot,
+		arg.Tags,
 	)
 	var i Order
 	err := row.Scan(
@@ -142,6 +239,10 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		&i.RequestHash,
 		&i.AllergyAckByStaff,
 		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
 	)
 	return i, err
 }
@@ -167,7 +268,7 @@ func (q *Queries) DeleteOrderItemsForOrder(ctx context.Context, orderID uuid.UUI
 const expirePendingOrders = `-- name: ExpirePendingOrders :many
 UPDATE orders SET status = 'expired'
 WHERE status = 'pending_pin' AND expires_at <= now()
-RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
 `
 
 func (q *Queries) ExpirePendingOrders(ctx context.Context) ([]Order, error) {
@@ -199,6 +300,10 @@ func (q *Queries) ExpirePendingOrders(ctx context.Context) ([]Order, error) {
 			&i.RequestHash,
 			&i.AllergyAckByStaff,
 			&i.AllergyChangedAt,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.RejectReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -212,10 +317,11 @@ func (q *Queries) ExpirePendingOrders(ctx context.Context) ([]Order, error) {
 
 const expireSessionPendingOrders = `-- name: ExpireSessionPendingOrders :many
 UPDATE orders SET status = 'expired'
-WHERE session_id = $1 AND status = 'pending_pin'
-RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at
+WHERE session_id = $1 AND status IN ('pending_pin','pending_approval')
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
 `
 
+// On close: rounds still waiting for a PIN or for the waiter's approval (B-04) never happen.
 func (q *Queries) ExpireSessionPendingOrders(ctx context.Context, sessionID uuid.UUID) ([]Order, error) {
 	rows, err := q.db.Query(ctx, expireSessionPendingOrders, sessionID)
 	if err != nil {
@@ -245,6 +351,10 @@ func (q *Queries) ExpireSessionPendingOrders(ctx context.Context, sessionID uuid
 			&i.RequestHash,
 			&i.AllergyAckByStaff,
 			&i.AllergyChangedAt,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.RejectReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -258,8 +368,8 @@ func (q *Queries) ExpireSessionPendingOrders(ctx context.Context, sessionID uuid
 
 const expireSessionPendingOrdersForDevice = `-- name: ExpireSessionPendingOrdersForDevice :many
 UPDATE orders SET status = 'expired'
-WHERE session_id = $1 AND placed_by_device = $2 AND status = 'pending_pin'
-RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at
+WHERE session_id = $1 AND placed_by_device = $2 AND status IN ('pending_pin','pending_approval')
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
 `
 
 type ExpireSessionPendingOrdersForDeviceParams struct {
@@ -296,6 +406,10 @@ func (q *Queries) ExpireSessionPendingOrdersForDevice(ctx context.Context, arg E
 			&i.RequestHash,
 			&i.AllergyAckByStaff,
 			&i.AllergyChangedAt,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.RejectReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -308,7 +422,7 @@ func (q *Queries) ExpireSessionPendingOrdersForDevice(ctx context.Context, arg E
 }
 
 const getOrder = `-- name: GetOrder :one
-SELECT id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at FROM orders WHERE outlet_id = $1 AND id = $2
+SELECT id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags FROM orders WHERE outlet_id = $1 AND id = $2
 `
 
 type GetOrderParams struct {
@@ -339,12 +453,16 @@ func (q *Queries) GetOrder(ctx context.Context, arg GetOrderParams) (Order, erro
 		&i.RequestHash,
 		&i.AllergyAckByStaff,
 		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
 	)
 	return i, err
 }
 
 const getOrderByDeviceKey = `-- name: GetOrderByDeviceKey :one
-SELECT id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at FROM orders WHERE placed_by_device = $1 AND idempotency_key = $2
+SELECT id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags FROM orders WHERE placed_by_device = $1 AND idempotency_key = $2
 `
 
 type GetOrderByDeviceKeyParams struct {
@@ -375,12 +493,16 @@ func (q *Queries) GetOrderByDeviceKey(ctx context.Context, arg GetOrderByDeviceK
 		&i.RequestHash,
 		&i.AllergyAckByStaff,
 		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
 	)
 	return i, err
 }
 
 const getOrderByStaffKey = `-- name: GetOrderByStaffKey :one
-SELECT id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at FROM orders WHERE placed_by_staff = $1 AND idempotency_key = $2
+SELECT id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags FROM orders WHERE placed_by_staff = $1 AND idempotency_key = $2
 `
 
 type GetOrderByStaffKeyParams struct {
@@ -411,6 +533,10 @@ func (q *Queries) GetOrderByStaffKey(ctx context.Context, arg GetOrderByStaffKey
 		&i.RequestHash,
 		&i.AllergyAckByStaff,
 		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
 	)
 	return i, err
 }
@@ -433,9 +559,9 @@ func (q *Queries) HasConfirmedOrderFromDevice(ctx context.Context, arg HasConfir
 
 const insertOrderItem = `-- name: InsertOrderItem :one
 INSERT INTO order_items (outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id,
-                         tax_rate_bp, prep_minutes_snapshot, note, status, sent_at, line_no)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason
+                         tax_rate_bp, prep_minutes_snapshot, note, status, sent_at, line_no, tags)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+RETURNING id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason, tags
 `
 
 type InsertOrderItemParams struct {
@@ -452,6 +578,7 @@ type InsertOrderItemParams struct {
 	Status              string
 	SentAt              *time.Time
 	LineNo              int32
+	Tags                []string
 }
 
 func (q *Queries) InsertOrderItem(ctx context.Context, arg InsertOrderItemParams) (OrderItem, error) {
@@ -469,6 +596,7 @@ func (q *Queries) InsertOrderItem(ctx context.Context, arg InsertOrderItemParams
 		arg.Status,
 		arg.SentAt,
 		arg.LineNo,
+		arg.Tags,
 	)
 	var i OrderItem
 	err := row.Scan(
@@ -497,6 +625,7 @@ func (q *Queries) InsertOrderItem(ctx context.Context, arg InsertOrderItemParams
 		&i.LineNo,
 		&i.RecalledAt,
 		&i.RecallReason,
+		&i.Tags,
 	)
 	return i, err
 }
@@ -600,7 +729,7 @@ func (q *Queries) ListOrderItemModifiersForSession(ctx context.Context, sessionI
 }
 
 const listOrderItems = `-- name: ListOrderItems :many
-SELECT id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason FROM order_items WHERE order_id = $1 ORDER BY line_no
+SELECT id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason, tags FROM order_items WHERE order_id = $1 ORDER BY line_no
 `
 
 func (q *Queries) ListOrderItems(ctx context.Context, orderID uuid.UUID) ([]OrderItem, error) {
@@ -638,6 +767,7 @@ func (q *Queries) ListOrderItems(ctx context.Context, orderID uuid.UUID) ([]Orde
 			&i.LineNo,
 			&i.RecalledAt,
 			&i.RecallReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -650,7 +780,7 @@ func (q *Queries) ListOrderItems(ctx context.Context, orderID uuid.UUID) ([]Orde
 }
 
 const listOrderItemsForSession = `-- name: ListOrderItemsForSession :many
-SELECT oi.id, oi.outlet_id, oi.order_id, oi.menu_item_id, oi.name_snapshot, oi.unit_price, oi.qty, oi.tax_class_id, oi.tax_rate_bp, oi.prep_minutes_snapshot, oi.note, oi.status, oi.void_reason, oi.voided_by, oi.void_approved_by, oi.sent_at, oi.preparing_at, oi.ready_at, oi.served_at, oi.voided_at, oi.created_at, oi.updated_at, oi.line_no, oi.recalled_at, oi.recall_reason FROM order_items oi JOIN orders o ON o.id = oi.order_id
+SELECT oi.id, oi.outlet_id, oi.order_id, oi.menu_item_id, oi.name_snapshot, oi.unit_price, oi.qty, oi.tax_class_id, oi.tax_rate_bp, oi.prep_minutes_snapshot, oi.note, oi.status, oi.void_reason, oi.voided_by, oi.void_approved_by, oi.sent_at, oi.preparing_at, oi.ready_at, oi.served_at, oi.voided_at, oi.created_at, oi.updated_at, oi.line_no, oi.recalled_at, oi.recall_reason, oi.tags FROM order_items oi JOIN orders o ON o.id = oi.order_id
 WHERE o.session_id = $1 ORDER BY oi.order_id, oi.line_no
 `
 
@@ -689,6 +819,7 @@ func (q *Queries) ListOrderItemsForSession(ctx context.Context, sessionID uuid.U
 			&i.LineNo,
 			&i.RecalledAt,
 			&i.RecallReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -738,7 +869,7 @@ func (q *Queries) ListSessionDiscounts(ctx context.Context, sessionID uuid.UUID)
 }
 
 const listSessionOrders = `-- name: ListSessionOrders :many
-SELECT id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at FROM orders WHERE session_id = $1 ORDER BY created_at
+SELECT id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags FROM orders WHERE session_id = $1 ORDER BY created_at
 `
 
 func (q *Queries) ListSessionOrders(ctx context.Context, sessionID uuid.UUID) ([]Order, error) {
@@ -770,6 +901,10 @@ func (q *Queries) ListSessionOrders(ctx context.Context, sessionID uuid.UUID) ([
 			&i.RequestHash,
 			&i.AllergyAckByStaff,
 			&i.AllergyChangedAt,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.RejectReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -812,6 +947,37 @@ func (q *Queries) ListTaxClassNames(ctx context.Context, outletID uuid.UUID) ([]
 	return items, nil
 }
 
+const listUnavailableInOrder = `-- name: ListUnavailableInOrder :many
+SELECT oi.name_snapshot::text AS name FROM order_items oi JOIN menu_items mi ON mi.id = oi.menu_item_id
+WHERE oi.order_id = $1 AND (NOT mi.available OR mi.archived_at IS NOT NULL)
+UNION
+SELECT (oi.name_snapshot || ': ' || m.name_snapshot)::text FROM order_item_modifiers m
+JOIN order_items oi ON oi.id = m.order_item_id JOIN modifiers mm ON mm.id = m.modifier_id
+WHERE oi.order_id = $1 AND (NOT mm.available OR mm.archived_at IS NOT NULL)
+ORDER BY 1
+`
+
+// What can no longer be made: dishes and options marked unavailable or removed since the guest ordered.
+func (q *Queries) ListUnavailableInOrder(ctx context.Context, orderID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listUnavailableInOrder, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextRoundNo = `-- name: NextRoundNo :one
 SELECT (COALESCE(max(round_no), 0) + 1)::int FROM orders WHERE session_id = $1
 `
@@ -821,6 +987,59 @@ func (q *Queries) NextRoundNo(ctx context.Context, sessionID uuid.UUID) (int32, 
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const rejectOrder = `-- name: RejectOrder :one
+UPDATE orders
+SET status = 'rejected', decided_by = $2, decided_at = now(), reject_reason = $3
+WHERE id = $1 AND status = 'pending_approval'
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
+`
+
+type RejectOrderParams struct {
+	ID           uuid.UUID
+	DecidedBy    *uuid.UUID
+	RejectReason *string
+}
+
+func (q *Queries) RejectOrder(ctx context.Context, arg RejectOrderParams) (Order, error) {
+	row := q.db.QueryRow(ctx, rejectOrder, arg.ID, arg.DecidedBy, arg.RejectReason)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.SessionID,
+		&i.RoundNo,
+		&i.Source,
+		&i.PlacedByDevice,
+		&i.PlacedByStaff,
+		&i.Status,
+		&i.IdempotencyKey,
+		&i.ConfirmedAt,
+		&i.ExpiresAt,
+		&i.AllergiesSnapshot,
+		&i.AllergyAckBy,
+		&i.AllergyAckAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RequestHash,
+		&i.AllergyAckByStaff,
+		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
+	)
+	return i, err
+}
+
+const sendOrderItems = `-- name: SendOrderItems :exec
+UPDATE order_items SET status = 'sent', sent_at = now() WHERE order_id = $1 AND status = 'pending'
+`
+
+func (q *Queries) SendOrderItems(ctx context.Context, orderID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, sendOrderItems, orderID)
+	return err
 }
 
 const sumSessionPayments = `-- name: SumSessionPayments :one
@@ -837,7 +1056,7 @@ func (q *Queries) SumSessionPayments(ctx context.Context, sessionID uuid.UUID) (
 const supersedeDevicePendingOrders = `-- name: SupersedeDevicePendingOrders :many
 UPDATE orders SET status = 'expired'
 WHERE session_id = $1 AND placed_by_device = $2 AND status = 'pending_pin' AND id <> $3::uuid
-RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
 `
 
 type SupersedeDevicePendingOrdersParams struct {
@@ -876,6 +1095,10 @@ func (q *Queries) SupersedeDevicePendingOrders(ctx context.Context, arg Supersed
 			&i.RequestHash,
 			&i.AllergyAckByStaff,
 			&i.AllergyChangedAt,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.RejectReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}

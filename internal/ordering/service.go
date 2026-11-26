@@ -31,6 +31,8 @@ func NewService(d *db.DB, f *floor.Service) *Service { return &Service{db: d, fl
 const (
 	ResultConfirmed   = "confirmed"
 	ResultPINRequired = "pin_required"
+	// ResultAwaitingApproval: placed after Request bill, the round waits for the waiter (B-04).
+	ResultAwaitingApproval = "awaiting_approval"
 )
 
 type PlaceResult struct {
@@ -42,8 +44,20 @@ type PlaceResult struct {
 
 func cartHash(c Cart) []byte {
 	b, _ := json.Marshal(c.Items) // canonical: field order is fixed by the struct
+	if len(c.Tags) > 0 {
+		// Carts without round tags hash exactly as before tags existed.
+		t, _ := json.Marshal(c.Tags)
+		b = append(append(b, '|'), t...)
+	}
 	h := sha256.Sum256(b)
 	return h[:]
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 func rejected(problems []LineProblem) error {
@@ -204,12 +218,12 @@ func (s *Service) placeOnce(ctx context.Context, a placeArgs) (PlaceResult, erro
 		if err != nil {
 			return httpx.NotFound("session")
 		}
-		switch {
-		case sess.Status == floor.SessionClosed:
+		if sess.Status == floor.SessionClosed {
 			return httpx.Conflict("session_closed", "This table's session has ended")
-		case sess.Status == floor.SessionBillRequested && guest:
-			return httpx.Conflict("ordering_paused", "The bill has been requested; ask your waiter to add more")
 		}
+		// After Request bill a guest's round waits for the waiter's approval (B-04); the waiter's
+		// own orders go straight through.
+		needsApproval := guest && sess.Status == floor.SessionBillRequested
 
 		// Idempotency: the same key always answers with the same order (C-30).
 		var existing dbgen.Order
@@ -235,6 +249,16 @@ func (s *Service) placeOnce(ctx context.Context, a placeArgs) (PlaceResult, erro
 				v := d.orderView(existing)
 				out = PlaceResult{Status: ResultConfirmed, Order: &v, Replayed: true}
 				return nil
+			case "pending_approval":
+				d, err := loadSessionData(ctx, q, a.outletID, a.sessionID)
+				if err != nil {
+					return err
+				}
+				v := d.orderView(existing)
+				out = PlaceResult{Status: ResultAwaitingApproval, Order: &v, Replayed: true}
+				return nil
+			case "rejected":
+				return httpx.Conflict("round_rejected", "Your waiter declined this order")
 			case "expired":
 				return httpx.Conflict("order_expired", "This order expired; place it again")
 			}
@@ -261,6 +285,10 @@ func (s *Service) placeOnce(ctx context.Context, a placeArgs) (PlaceResult, erro
 		if err != nil {
 			return err
 		}
+		roundTags, bad := outletTags(st).normalise(a.cart.Tags)
+		if bad != "" {
+			return httpx.FieldError("tags", "“"+bad+"” is no longer offered; refresh the menu")
+		}
 
 		if !verified {
 			// Waiting for the PIN: not on the bill, not on the KDS (section 4).
@@ -268,7 +296,7 @@ func (s *Service) placeOnce(ctx context.Context, a placeArgs) (PlaceResult, erro
 				exp := time.Now().Add(time.Duration(st.PendingPinExpiryMinutes) * time.Minute)
 				existing, err = q.CreateOrder(ctx, dbgen.CreateOrderParams{
 					OutletID: a.outletID, SessionID: a.sessionID, Source: "guest", PlacedByDevice: &a.deviceID, Status: "pending_pin",
-					IdempotencyKey: a.key, RequestHash: hash, ExpiresAt: &exp,
+					IdempotencyKey: a.key, RequestHash: hash, ExpiresAt: &exp, Tags: roundTags,
 				})
 				if err != nil {
 					return err
@@ -296,6 +324,48 @@ func (s *Service) placeOnce(ctx context.Context, a placeArgs) (PlaceResult, erro
 			return nil
 		}
 
+		if needsApproval {
+			var order dbgen.Order
+			if found { // was waiting for this device's PIN: now it waits for the waiter instead
+				if err := q.DeleteOrderItemModifiersForOrder(ctx, existing.ID); err != nil {
+					return err
+				}
+				if err := q.DeleteOrderItemsForOrder(ctx, existing.ID); err != nil {
+					return err
+				}
+				if order, err = q.AwaitApproval(ctx, existing.ID); err != nil {
+					return err
+				}
+			} else if order, err = q.CreateOrder(ctx, dbgen.CreateOrderParams{
+				OutletID: a.outletID, SessionID: a.sessionID, Source: "guest", PlacedByDevice: &a.deviceID, Status: "pending_approval",
+				IdempotencyKey: a.key, RequestHash: hash, Tags: roundTags,
+			}); err != nil {
+				return err
+			}
+			if err := insertItems(ctx, q, a.outletID, order.ID, lines, "pending"); err != nil {
+				return err
+			}
+			if err := s.supersede(ctx, q, a, order.ID); err != nil {
+				return err
+			}
+			d, err := loadSessionData(ctx, q, a.outletID, a.sessionID)
+			if err != nil {
+				return err
+			}
+			o, _ := d.find(order.ID)
+			v := d.orderView(o)
+			if err := events.Emit(ctx, q, a.outletID, "order.pending_approval", v,
+				events.StaffTopic(a.outletID), events.DeviceTopic(a.deviceID)); err != nil {
+				return err
+			}
+			if err := audit.Record(ctx, q, audit.Entry{OutletID: a.outletID, Action: "order.awaiting_approval", Entity: "order", EntityID: order.ID,
+				After: map[string]any{"session_id": a.sessionID, "items": len(lines), "subtotal": subtotal(lines)}}); err != nil {
+				return err
+			}
+			out = PlaceResult{Status: ResultAwaitingApproval, Order: &v}
+			return nil
+		}
+
 		round, err := q.NextRoundNo(ctx, a.sessionID)
 		if err != nil {
 			return err
@@ -315,7 +385,7 @@ func (s *Service) placeOnce(ctx context.Context, a placeArgs) (PlaceResult, erro
 			now := time.Now()
 			p := dbgen.CreateOrderParams{
 				OutletID: a.outletID, SessionID: a.sessionID, RoundNo: &round, Status: "confirmed", IdempotencyKey: a.key, RequestHash: hash,
-				ConfirmedAt: &now, AllergiesSnapshot: sess.Allergies,
+				ConfirmedAt: &now, AllergiesSnapshot: sess.Allergies, Tags: roundTags,
 			}
 			if guest {
 				p.Source, p.PlacedByDevice = "guest", &a.deviceID
@@ -401,7 +471,7 @@ func insertItems(ctx context.Context, q *dbgen.Queries, outletID, orderID uuid.U
 		it, err := q.InsertOrderItem(ctx, dbgen.InsertOrderItemParams{
 			OutletID: outletID, OrderID: orderID, MenuItemID: l.MenuItemID, NameSnapshot: l.Name, UnitPrice: l.UnitPrice, Qty: l.Qty,
 			TaxClassID: l.TaxClassID, TaxRateBp: l.TaxRateBP, PrepMinutesSnapshot: l.PrepMinutes, Note: l.Note, Status: status, SentAt: sentAt,
-			LineNo: int32(i + 1),
+			LineNo: int32(i + 1), Tags: nonNil(l.Tags),
 		})
 		if err != nil {
 			return err
@@ -493,8 +563,11 @@ func (s *Service) GuestSessionView(ctx context.Context, outletID, sessionID, dev
 		}
 	}
 	rounds, waiting := d.rounds()
+	// This phone's rounds not (yet) in the kitchen: waiting for the PIN or the waiter's approval,
+	// or declined in the last 30 minutes (B-04).
 	for _, w := range waiting {
-		if w.PlacedByDevice != nil && *w.PlacedByDevice == deviceID {
+		if w.PlacedByDevice != nil && *w.PlacedByDevice == deviceID &&
+			(w.Status != "rejected" || (w.DecidedAt != nil && time.Since(*w.DecidedAt) < 30*time.Minute)) {
 			out.MyPending = append(out.MyPending, w)
 		}
 	}
@@ -510,8 +583,10 @@ type StaffSession struct {
 	Session       floor.SessionView `json:"session"`
 	Rounds        []OrderView       `json:"rounds"`
 	WaitingForPIN []OrderView       `json:"waiting_for_pin"`
-	Bill          calc.Bill         `json:"bill"`
-	Payments      []StaffPayment    `json:"payments"`
+	// AwaitingApproval are guest rounds placed after Request bill (B-04).
+	AwaitingApproval []OrderView    `json:"awaiting_approval"`
+	Bill             calc.Bill      `json:"bill"`
+	Payments         []StaffPayment `json:"payments"`
 	// BillNumber is set once the session is closed.
 	BillNumber *string `json:"bill_number"`
 	// Requests are the table's open Call waiter / Request bill (C-42).
@@ -533,7 +608,15 @@ func (s *Service) StaffSessionView(ctx context.Context, outletID, sessionID uuid
 		return StaffSession{}, err
 	}
 	rounds, waiting := d.rounds()
-	out := StaffSession{Session: sv, Rounds: rounds, WaitingForPIN: waiting, Bill: d.bill(), Payments: []StaffPayment{}, Requests: []floor.ServiceRequestView{}}
+	out := StaffSession{Session: sv, Rounds: rounds, WaitingForPIN: []OrderView{}, AwaitingApproval: []OrderView{}, Bill: d.bill(), Payments: []StaffPayment{}, Requests: []floor.ServiceRequestView{}}
+	for _, w := range waiting {
+		switch w.Status {
+		case "pending_pin":
+			out.WaitingForPIN = append(out.WaitingForPIN, w)
+		case "pending_approval":
+			out.AwaitingApproval = append(out.AwaitingApproval, w)
+		}
+	}
 	out.MergedInto = d.sess.MergedInto
 	reqs, err := q.ListSessionOpenServiceRequests(ctx, sessionID)
 	if err != nil {

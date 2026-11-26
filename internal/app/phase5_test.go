@@ -281,13 +281,13 @@ func TestCallWaiterAndRequestBill(t *testing.T) {
 		t.Fatalf("resolved calls should clear: %v", fl["needs_action"])
 	}
 
-	// Request bill: the session pauses guest ordering (section 4); the waiter can resume it.
+	// Request bill: guest rounds now wait for the waiter (B-04, see TestRoundApproval); the waiter can resume ordering.
 	guest.must(201, "POST", "/api/v1/guest/sessions/"+sid+"/service-requests", map[string]any{"kind": "bill"})
 	if fl := w.must(200, "GET", "/api/v1/staff/floor", nil); !strings.Contains(fmt.Sprint(fl["needs_action"]), "kind:bill_requested") {
 		t.Fatalf("floor should show the bill request: %v", fl["needs_action"])
 	}
-	if r := guest.do("POST", "/api/v1/guest/sessions/"+sid+"/orders", map[string]any{"items": []any{f.colaLine(1)}}, "Idempotency-Key", "c2"); r.Status != 409 || r.errCode(t) != "ordering_paused" {
-		t.Fatalf("ordering after Request bill: %d %s", r.Status, r.Body)
+	if r := guest.do("POST", "/api/v1/guest/sessions/"+sid+"/orders", map[string]any{"items": []any{f.colaLine(1)}}, "Idempotency-Key", "c2"); r.Status != 202 {
+		t.Fatalf("ordering after Request bill should wait for approval: %d %s", r.Status, r.Body)
 	}
 	w.must(200, "POST", "/api/v1/staff/sessions/"+sid+"/bill-requested", map[string]any{"requested": false})
 	if gv := guest.must(200, "GET", "/api/v1/guest/sessions/"+sid, nil); gv["session"].(map[string]any)["status"] != "active" || len(gv["open_requests"].([]any)) != 0 {

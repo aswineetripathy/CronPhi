@@ -211,6 +211,10 @@ type Order struct {
 	RequestHash       []byte
 	AllergyAckByStaff *uuid.UUID
 	AllergyChangedAt  *time.Time
+	DecidedBy         *uuid.UUID
+	DecidedAt         *time.Time
+	RejectReason      *string
+	Tags              []string
 }
 
 type OrderItem struct {
@@ -239,6 +243,7 @@ type OrderItem struct {
 	LineNo              int32
 	RecalledAt          *time.Time
 	RecallReason        *string
+	Tags                []string
 }
 
 type OrderItemModifier struct {
@@ -366,6 +371,14 @@ type StaffUser struct {
 	LastLoginAt         *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+}
+
+type TableAssignment struct {
+	TableID    uuid.UUID
+	OutletID   uuid.UUID
+	StaffID    uuid.UUID
+	AssignedBy *uuid.UUID
+	AssignedAt time.Time
 }
 
 type TableSession struct {

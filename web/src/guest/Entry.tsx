@@ -215,6 +215,11 @@ export function Waiting() {
     },
     onResync: reload,
   });
+  // Once subscribed, read the request again: a confirmation that happened between the first load
+  // and the subscription is never delivered as an event (the stream starts at "now").
+  useEffect(() => {
+    if (live.status === "live") reload();
+  }, [live.status, live.lastLiveAt]);
   // While offline, also poll the request itself.
   useEffect(() => {
     if (live.status === "live") return;

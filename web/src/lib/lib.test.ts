@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatMoney, formatRate } from "./money";
-import { addEntry, emptyCart, problemsByUid, removeEntry, selectionError, submissionKey, updateQty } from "./cart";
+import { addEntry, emptyCart, problemsByUid, removeEntry, selectionError, submissionKey, updateQty, fingerprint, toInput, roundTags, setRoundTags, pruneTags } from "./cart";
 import type { MenuItem } from "../api/types";
 
 describe("money", () => {
@@ -69,5 +69,33 @@ describe("rupee input", () => {
     expect(parseRupees("-5")).toBeNull();
     expect(parseRupees("abc")).toBeNull();
     expect(toRupeeInput(34805)).toBe("348.05");
+  });
+});
+
+describe("cart dietary tags (C-24)", () => {
+  const base = {
+    entries: [{ uid: "a", menu_item_id: "m1", name: "Dosa", qty: 1, modifier_ids: [], modifier_names: [], note: "", price_version: 3 }],
+    pendingKey: null,
+    pendingFor: null,
+  };
+  it("leaves carts without tags exactly as before (stored keys still match)", () => {
+    expect(fingerprint(base)).toBe(JSON.stringify([{ menu_item_id: "m1", qty: 1, modifier_ids: [], note: "", price_version: 3 }]));
+    expect(toInput({ ...base, tags: [] })[0]).not.toHaveProperty("tags");
+    expect(roundTags({ ...base, tags: [] })).toEqual({});
+  });
+  it("sends tags only when there are some, and any change gives a new key", () => {
+    const tagged = { ...base, entries: [{ ...base.entries[0]!, tags: ["Jain"] }], tags: ["No egg"] };
+    expect(toInput(tagged)[0]!.tags).toEqual(["Jain"]);
+    expect(roundTags(tagged)).toEqual({ tags: ["No egg"] });
+    const k1 = submissionKey(tagged);
+    expect(submissionKey(k1.cart).key).toBe(k1.key);
+    expect(submissionKey(setRoundTags(k1.cart, [])).key).not.toBe(k1.key);
+  });
+  it("drops tags the outlet no longer offers, and is a no-op otherwise", () => {
+    const tagged = { ...base, entries: [{ ...base.entries[0]!, tags: ["Jain", "Keto"] }], tags: ["Keto"] };
+    const p = pruneTags(tagged, ["Jain"]);
+    expect(p.entries[0]!.tags).toEqual(["Jain"]);
+    expect(p.tags).toEqual([]);
+    expect(pruneTags(p, ["Jain"])).toBe(p);
   });
 });

@@ -108,13 +108,15 @@ export function SessionShell() {
     },
   });
 
-  // Back on line after showing the saved menu: fetch the real session and menu again.
+  // Each time the stream is (re)subscribed, read the session again: anything that changed between
+  // the last load and the subscription is never delivered as an event (the stream starts at
+  // "now"). This also refreshes everything after showing the saved menu offline.
   useEffect(() => {
-    if (live.status === "live" && offline) {
+    if (live.status === "live") {
       reloadSession();
       reloadMenu();
     }
-  }, [live.status, offline, reloadSession, reloadMenu]);
+  }, [live.status, live.lastLiveAt, reloadSession, reloadMenu]);
 
   const value = useMemo(
     () => (data ? { sessionId, data, menu, cart, setCart, reload: reloadSession } : null),

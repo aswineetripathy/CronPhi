@@ -3,6 +3,7 @@ import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { ApiError, errorMessage } from "../api/client";
 import { ErrorAlert } from "../components/ui";
 import { AuthProvider, useAuth } from "../waiter/auth";
+import { AuditPage } from "./AuditPage";
 import { DevicesPage } from "./DevicesPage";
 import { MenuAdmin } from "./MenuAdmin";
 import { ReportsPage } from "./ReportsPage";
@@ -72,6 +73,7 @@ const SECTIONS = [
   ["staff", "Staff"],
   ["devices", "Devices"],
   ["reports", "Reports"],
+  ["audit", "Audit log"],
   ["settings", "Settings"],
   ["training", "Training"],
 ] as const;
@@ -112,6 +114,7 @@ function Shell() {
         <Route path="staff" element={<StaffPage />} />
         <Route path="devices" element={<DevicesPage />} />
         <Route path="reports" element={<ReportsPage />} />
+        <Route path="audit" element={<AuditPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="training" element={<TrainingPage />} />
         <Route path="*" element={<Navigate to="/admin/menu" replace />} />

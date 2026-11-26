@@ -48,6 +48,13 @@ type TableTile struct {
 	Reservation json.RawMessage `json:"reservation"`
 	Session     *TileSession    `json:"session"`
 	Badges      Badges          `json:"badges"`
+	// AssignedTo is the waiter this table is assigned to (W-36), for the "My tables" filter (W-04).
+	AssignedTo *AssignedStaff `json:"assigned_to"`
+}
+
+type AssignedStaff struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
 }
 
 type TileSession struct {
@@ -60,17 +67,19 @@ type TileSession struct {
 }
 
 type Badges struct {
-	ReadyItems       int  `json:"ready_items"`
-	CallWaiter       int  `json:"call_waiter"`
-	SeatRequests     int  `json:"seat_requests"`
-	PINLockouts      int  `json:"pin_lockouts"`
-	PendingPINOrders int  `json:"pending_pin_orders"`
+	ReadyItems       int `json:"ready_items"`
+	CallWaiter       int `json:"call_waiter"`
+	SeatRequests     int `json:"seat_requests"`
+	PINLockouts      int `json:"pin_lockouts"`
+	PendingPINOrders int `json:"pending_pin_orders"`
+	// AwaitingApproval: guest rounds placed after Request bill waiting for a waiter (B-04).
+	AwaitingApproval int  `json:"awaiting_approval"`
 	BillRequested    bool `json:"bill_requested"`
 }
 
 // ActionItem is one entry of the "Needs action" list, oldest first (W-03).
 type ActionItem struct {
-	Kind        string     `json:"kind"` // seat_request | items_ready | call_waiter | pin_lockout | pending_pin | bill_requested | open_after_closing
+	Kind        string     `json:"kind"` // seat_request | items_ready | call_waiter | pin_lockout | pending_pin | round_approval | bill_requested | open_after_closing
 	ID          uuid.UUID  `json:"id"`
 	TableID     uuid.UUID  `json:"table_id"`
 	TableNumber string     `json:"table_number"`
@@ -120,6 +129,18 @@ func (s *Service) Floor(ctx context.Context, outletID uuid.UUID) (Snapshot, erro
 	calls, err := q.ListOpenServiceRequests(ctx, outletID)
 	if err != nil {
 		return snap, err
+	}
+	approvals, err := q.ListPendingApprovalOrders(ctx, outletID)
+	if err != nil {
+		return snap, err
+	}
+	assigned, err := q.ListAssignments(ctx, outletID)
+	if err != nil {
+		return snap, err
+	}
+	assignedTo := map[uuid.UUID]*AssignedStaff{}
+	for _, a := range assigned {
+		assignedTo[a.TableID] = &AssignedStaff{ID: a.StaffID, Name: a.StaffName}
 	}
 	if ls, err := q.KitchenLastSeen(ctx, outletID); err != nil {
 		return snap, err
@@ -181,6 +202,11 @@ func (s *Service) Floor(ctx context.Context, outletID uuid.UUID) (Snapshot, erro
 		sid := o.SessionID
 		snap.NeedsAction = append(snap.NeedsAction, ActionItem{Kind: "pending_pin", ID: o.ID, TableID: o.TableID, TableNumber: numbers[o.TableID], SessionID: &sid, DeviceID: o.PlacedByDevice, Since: o.CreatedAt})
 	}
+	for _, o := range approvals {
+		badge(o.TableID).AwaitingApproval++
+		sid := o.SessionID
+		snap.NeedsAction = append(snap.NeedsAction, ActionItem{Kind: "round_approval", ID: o.ID, TableID: o.TableID, TableNumber: numbers[o.TableID], SessionID: &sid, Since: o.CreatedAt})
+	}
 	for _, r := range ready {
 		badge(r.TableID).ReadyItems = int(r.N)
 		snap.NeedsAction = append(snap.NeedsAction, ActionItem{Kind: "items_ready", ID: r.TableID, TableID: r.TableID, TableNumber: numbers[r.TableID], Since: r.Since})
@@ -214,7 +240,8 @@ func (s *Service) Floor(ctx context.Context, outletID uuid.UUID) (Snapshot, erro
 			snap.Areas = append(snap.Areas, SnapshotArea{ID: t.AreaID, Name: t.AreaName, Tables: []TableTile{}})
 			cur = &snap.Areas[len(snap.Areas)-1]
 		}
-		tile := TableTile{ID: t.ID, Number: t.Number, Capacity: t.Capacity, State: t.State, Version: t.Version, Reservation: rawOrNull(t.Reservation)}
+		tile := TableTile{ID: t.ID, Number: t.Number, Capacity: t.Capacity, State: t.State, Version: t.Version, Reservation: rawOrNull(t.Reservation),
+			AssignedTo: assignedTo[t.ID]}
 		if se, ok := sessByTable[t.ID]; ok {
 			tile.Session = &TileSession{ID: se.ID, PartySize: se.PartySize, Status: se.Status, SeatedAt: se.CreatedAt,
 				VerifiedDevices: verified[se.ID], HasAllergies: AllergyText(se.Allergies) != ""}

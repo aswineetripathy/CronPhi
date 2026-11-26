@@ -1,21 +1,78 @@
-import { useState } from "react";
-import type { MenuItem } from "../api/types";
+import { useId, useState } from "react";
+import type { Diet, MenuItem } from "../api/types";
 import { ItemChooser } from "../components/ItemChooser";
 import { DietMark, Spice } from "../components/ui";
 import { addEntry } from "../lib/cart";
 import { formatMoney } from "../lib/money";
 import { useSession } from "./Session";
 
-/** Categories and items with photo, price, diet mark and spice; 86'd items greyed live (C-10, C-11). */
+type DietFilter = "all" | "veg" | "vegan";
+
+/** Veg includes vegan dishes; egg and non-veg dishes are neither. */
+const dietOk = (d: Diet, f: DietFilter) => f === "all" || (f === "vegan" ? d === "vegan" : d === "veg" || d === "vegan");
+
+/** Search by name, case and accents ignored (C-13). */
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Categories and items with photo, price, diet mark and spice; 86'd items greyed live (C-10, C-11).
+ * Search by name and Veg / Vegan filters (C-13). */
 export function MenuTab() {
   const { menu, cart, setCart } = useSession();
   const [open, setOpen] = useState<MenuItem | null>(null);
   const [added, setAdded] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [diet, setDiet] = useState<DietFilter>("all");
+  const searchId = useId();
 
   if (!menu) return <main className="page"><p aria-busy="true">Loading the menu…</p></main>;
-  const cats = menu.categories.filter((c) => c.items.length > 0);
+  const q = fold(query.trim());
+  const filtering = q !== "" || diet !== "all";
+  const cats = menu.categories
+    .map((c) => ({ ...c, items: c.items.filter((it) => dietOk(it.diet, diet) && (q === "" || fold(it.name).includes(q))) }))
+    .filter((c) => c.items.length > 0);
+  const shown = cats.reduce((n, c) => n + c.items.length, 0);
   return (
     <main className="page stack">
+      <div className="menu-tools stack">
+        <div className="field" style={{ margin: 0 }}>
+          <label htmlFor={searchId} className="sr-only">
+            Search the menu
+          </label>
+          <input id={searchId} type="search" placeholder="Search dishes" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+        <div className="row" role="group" aria-label="Diet">
+          {(
+            [
+              ["veg", "Veg"],
+              ["vegan", "Vegan"],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={v} aria-pressed={diet === v} className={"diet-filter" + (diet === v ? " on" : "")} onClick={() => setDiet(diet === v ? "all" : v)}>
+              <span className="veg-dot" aria-hidden="true" />
+              {l} only
+            </button>
+          ))}
+        </div>
+        {filtering && (
+          <p className="small muted" role="status">
+            {shown === 0 ? "No dishes match." : `${shown} ${shown === 1 ? "dish" : "dishes"}`}
+            {shown === 0 && (
+              <>
+                {" "}
+                <button
+                  className="btn-link"
+                  onClick={() => {
+                    setQuery("");
+                    setDiet("all");
+                  }}
+                >
+                  Show everything
+                </button>
+              </>
+            )}
+          </p>
+        )}
+      </div>
       <nav className="cat-nav" aria-label="Categories">
         {cats.map((c) => (
           <a key={c.id} className="btn" href={`#cat-${c.id}`}>
@@ -61,6 +118,7 @@ export function MenuTab() {
       {open && (
         <ItemChooser
           item={open}
+          dietaryTags={menu.dietary_tags}
           onClose={() => setOpen(null)}
           onAdd={(ch) => {
             setCart(addEntry(cart, { menu_item_id: open.id, name: open.name, price_version: open.price_version, ...ch }));
