@@ -194,7 +194,7 @@ func (q *Queries) CreateSeatRequest(ctx context.Context, arg CreateSeatRequestPa
 const createSession = `-- name: CreateSession :one
 INSERT INTO table_sessions (id, outlet_id, table_id, party_size, pin_encrypted, pin_lookup, opened_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at
+RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into
 `
 
 type CreateSessionParams struct {
@@ -235,6 +235,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (T
 		&i.Allergies,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MergedInto,
 	)
 	return i, err
 }
@@ -348,7 +349,7 @@ func (q *Queries) GetArea(ctx context.Context, arg GetAreaParams) (Area, error) 
 }
 
 const getOpenSessionByTable = `-- name: GetOpenSessionByTable :one
-SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at FROM table_sessions WHERE table_id = $1 AND status <> 'closed'
+SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into FROM table_sessions WHERE table_id = $1 AND status <> 'closed'
 `
 
 func (q *Queries) GetOpenSessionByTable(ctx context.Context, tableID uuid.UUID) (TableSession, error) {
@@ -371,6 +372,7 @@ func (q *Queries) GetOpenSessionByTable(ctx context.Context, tableID uuid.UUID) 
 		&i.Allergies,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MergedInto,
 	)
 	return i, err
 }
@@ -440,7 +442,7 @@ func (q *Queries) GetSeatRequestForUpdate(ctx context.Context, arg GetSeatReques
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at FROM table_sessions WHERE outlet_id = $1 AND id = $2
+SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into FROM table_sessions WHERE outlet_id = $1 AND id = $2
 `
 
 type GetSessionParams struct {
@@ -468,6 +470,7 @@ func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (TableSe
 		&i.Allergies,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MergedInto,
 	)
 	return i, err
 }
@@ -527,7 +530,7 @@ func (q *Queries) GetSessionDeviceForUpdate(ctx context.Context, arg GetSessionD
 }
 
 const getSessionForUpdate = `-- name: GetSessionForUpdate :one
-SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at FROM table_sessions WHERE outlet_id = $1 AND id = $2 FOR UPDATE
+SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into FROM table_sessions WHERE outlet_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetSessionForUpdateParams struct {
@@ -555,6 +558,7 @@ func (q *Queries) GetSessionForUpdate(ctx context.Context, arg GetSessionForUpda
 		&i.Allergies,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MergedInto,
 	)
 	return i, err
 }
@@ -897,7 +901,7 @@ func (q *Queries) ListOpenSessionDeviceStats(ctx context.Context, outletID uuid.
 }
 
 const listOpenSessions = `-- name: ListOpenSessions :many
-SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at FROM table_sessions WHERE outlet_id = $1 AND status <> 'closed'
+SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into FROM table_sessions WHERE outlet_id = $1 AND status <> 'closed'
 `
 
 func (q *Queries) ListOpenSessions(ctx context.Context, outletID uuid.UUID) ([]TableSession, error) {
@@ -926,6 +930,7 @@ func (q *Queries) ListOpenSessions(ctx context.Context, outletID uuid.UUID) ([]T
 			&i.Allergies,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MergedInto,
 		); err != nil {
 			return nil, err
 		}
@@ -1296,7 +1301,7 @@ func (q *Queries) ResolveSeatRequest(ctx context.Context, arg ResolveSeatRequest
 }
 
 const setSessionAllergies = `-- name: SetSessionAllergies :one
-UPDATE table_sessions SET allergies = $2 WHERE id = $1 RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at
+UPDATE table_sessions SET allergies = $2 WHERE id = $1 RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into
 `
 
 type SetSessionAllergiesParams struct {
@@ -1324,6 +1329,7 @@ func (q *Queries) SetSessionAllergies(ctx context.Context, arg SetSessionAllergi
 		&i.Allergies,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MergedInto,
 	)
 	return i, err
 }
@@ -1517,7 +1523,7 @@ const updateSessionPin = `-- name: UpdateSessionPin :one
 UPDATE table_sessions
 SET pin_encrypted = $2, pin_lookup = $3, pin_version = pin_version + 1, failed_pin_total = 0
 WHERE id = $1
-RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at
+RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into
 `
 
 type UpdateSessionPinParams struct {
@@ -1546,6 +1552,7 @@ func (q *Queries) UpdateSessionPin(ctx context.Context, arg UpdateSessionPinPara
 		&i.Allergies,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MergedInto,
 	)
 	return i, err
 }

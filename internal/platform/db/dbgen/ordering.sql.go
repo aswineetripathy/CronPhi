@@ -701,7 +701,7 @@ func (q *Queries) ListOrderItemsForSession(ctx context.Context, sessionID uuid.U
 }
 
 const listSessionDiscounts = `-- name: ListSessionDiscounts :many
-SELECT id, outlet_id, session_id, kind, value, reason, created_by, approved_by, created_at, updated_at FROM discounts WHERE session_id = $1 ORDER BY created_at
+SELECT id, outlet_id, session_id, kind, value, reason, created_by, approved_by, created_at, updated_at, removed_at, removed_by FROM discounts WHERE session_id = $1 AND removed_at IS NULL ORDER BY created_at, id
 `
 
 func (q *Queries) ListSessionDiscounts(ctx context.Context, sessionID uuid.UUID) ([]Discount, error) {
@@ -724,6 +724,8 @@ func (q *Queries) ListSessionDiscounts(ctx context.Context, sessionID uuid.UUID)
 			&i.ApprovedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RemovedAt,
+			&i.RemovedBy,
 		); err != nil {
 			return nil, err
 		}

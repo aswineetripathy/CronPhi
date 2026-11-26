@@ -228,7 +228,7 @@ export interface BillLine {
 export interface Bill {
   lines: BillLine[];
   subtotal: number;
-  discounts: { kind: string; value: number; reason: string; amount: number }[];
+  discounts: { id: UUID; kind: "amount" | "percent"; value: number; reason: string; amount: number }[];
   discount_total: number;
   taxes: { tax_class_id: UUID; name: string; rate_bp: number; taxable: number; amount: number }[];
   tax_total: number;
@@ -244,6 +244,28 @@ export interface GuestSession {
   rounds: Order[];
   bill: Bill | null;
   my_pending: Order[];
+  /** Unanswered Call waiter / Request bill (C-42). */
+  open_requests: ("call_waiter" | "bill")[];
+  /** This table was merged into another session; the phone now belongs there (W-35). */
+  merged_into?: UUID;
+}
+
+export interface ServiceRequest {
+  id: UUID;
+  kind: "call_waiter" | "bill";
+  status: "open" | "resolved";
+  created_at: string;
+  session_id: UUID;
+  table_number?: string;
+}
+
+export interface SplitResult {
+  mode: "equal" | "items";
+  grand_total: number;
+  paid: number;
+  balance: number;
+  shares: { label: string; amount: number; items?: string[] }[];
+  note?: string;
 }
 
 export interface Payment {
@@ -264,6 +286,8 @@ export interface StaffSession {
   payments: Payment[];
   /** Set once the session is closed. */
   bill_number: string | null;
+  requests: ServiceRequest[];
+  merged_into?: UUID;
 }
 
 /** The bill as printed / frozen at closing. */
@@ -331,6 +355,7 @@ export interface Board {
 
 export interface Badges {
   ready_items: number;
+  call_waiter: number;
   seat_requests: number;
   pin_lockouts: number;
   pending_pin_orders: number;
@@ -356,7 +381,7 @@ export interface TableTile {
 }
 
 export interface ActionItem {
-  kind: "seat_request" | "items_ready" | "pin_lockout" | "pending_pin" | "bill_requested" | "open_after_closing";
+  kind: "seat_request" | "items_ready" | "call_waiter" | "pin_lockout" | "pending_pin" | "bill_requested" | "open_after_closing";
   id: UUID;
   table_id: UUID;
   table_number: string;

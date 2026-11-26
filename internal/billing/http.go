@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 
+	"github.com/aswineetripathy/cronphi/internal/ordering"
 	"github.com/aswineetripathy/cronphi/internal/platform/httpx"
 	"github.com/aswineetripathy/cronphi/internal/platform/identity"
 )
@@ -18,6 +19,9 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/staff/sessions/{id}/close", identity.Guard(floorStaff, h.close))
 	mux.Handle("GET /api/v1/staff/sessions/{id}/bill", identity.Guard(floorStaff, h.staffBill))
 	mux.Handle("GET /api/v1/staff/sessions/{id}/bill.pdf", identity.Guard(floorStaff, h.staffPDF))
+	mux.Handle("POST /api/v1/staff/sessions/{id}/discounts", identity.Guard(floorStaff, h.addDiscount))
+	mux.Handle("POST /api/v1/staff/sessions/{id}/discounts/{discount_id}/remove", identity.Guard(floorStaff, h.removeDiscount))
+	mux.Handle("POST /api/v1/staff/sessions/{id}/split", identity.Guard(floorStaff, h.split))
 	mux.Handle("GET /api/v1/guest/sessions/{id}/bill", identity.Guard(identity.Guest(), h.guestBill))
 	mux.Handle("GET /api/v1/guest/sessions/{id}/bill.pdf", identity.Guard(identity.Guest(), h.guestPDF))
 }
@@ -132,4 +136,59 @@ func safe(s string) string {
 		}
 	}
 	return string(b)
+}
+
+func (h *Handlers) addDiscount(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in DiscountInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	d, err := h.svc.AddDiscount(r.Context(), principal(r).OutletID, id, in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusCreated, d)
+	return nil
+}
+
+func (h *Handlers) removeDiscount(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	did, err := httpx.PathUUID(r, "discount_id")
+	if err != nil {
+		return err
+	}
+	var a ordering.Approval
+	if err := httpx.DecodeOptional(r, &a); err != nil {
+		return err
+	}
+	d, err := h.svc.RemoveDiscount(r.Context(), principal(r).OutletID, id, did, a)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, d)
+	return nil
+}
+
+func (h *Handlers) split(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in SplitInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	out, err := h.svc.Split(r.Context(), principal(r).OutletID, id, in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
 }

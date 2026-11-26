@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -446,6 +447,10 @@ type GuestSession struct {
 	Bill   *calc.Bill  `json:"bill"`
 	// MyPending lists this device's orders waiting for the PIN.
 	MyPending []OrderView `json:"my_pending"`
+	// OpenRequests are this table's unanswered Call waiter / Request bill kinds (C-42).
+	OpenRequests []string `json:"open_requests"`
+	// MergedInto is set when this table was merged into another: the phone now belongs there (W-35).
+	MergedInto *uuid.UUID `json:"merged_into,omitempty"`
 }
 
 // GuestSessionView: rounds, live item status and the running bill for a verified device (C-40, C-41).
@@ -453,6 +458,17 @@ func (s *Service) GuestSessionView(ctx context.Context, outletID, sessionID, dev
 	q := s.db.Q()
 	sd, err := floor.Membership(ctx, q, sessionID, deviceID)
 	if err != nil {
+		// Merged into another table? Then this phone moved with it: point the app there.
+		if sess, e := q.GetSession(ctx, dbgen.GetSessionParams{OutletID: outletID, ID: sessionID}); e == nil && sess.MergedInto != nil {
+			if _, e := floor.Membership(ctx, q, *sess.MergedInto, deviceID); e == nil {
+				sv, _, e := s.floor.LoadSession(ctx, q, outletID, sessionID, false)
+				if e != nil {
+					return GuestSession{}, e
+				}
+				sv.Allergies = nil
+				return GuestSession{Session: sv, Rounds: []OrderView{}, MyPending: []OrderView{}, OpenRequests: []string{}, MergedInto: sess.MergedInto}, nil
+			}
+		}
 		return GuestSession{}, err
 	}
 	sv, _, err := s.floor.LoadSession(ctx, q, outletID, sessionID, false)
@@ -466,7 +482,16 @@ func (s *Service) GuestSessionView(ctx context.Context, outletID, sessionID, dev
 	if err != nil {
 		return GuestSession{}, err
 	}
-	out := GuestSession{Session: sv, Verified: sd.VerifiedAt != nil, Rounds: []OrderView{}, MyPending: []OrderView{}}
+	out := GuestSession{Session: sv, Verified: sd.VerifiedAt != nil, Rounds: []OrderView{}, MyPending: []OrderView{}, OpenRequests: []string{}}
+	reqs, err := q.ListSessionOpenServiceRequests(ctx, sessionID)
+	if err != nil {
+		return GuestSession{}, err
+	}
+	for _, r := range reqs {
+		if !slices.Contains(out.OpenRequests, r.Kind) {
+			out.OpenRequests = append(out.OpenRequests, r.Kind)
+		}
+	}
 	rounds, waiting := d.rounds()
 	for _, w := range waiting {
 		if w.PlacedByDevice != nil && *w.PlacedByDevice == deviceID {
@@ -489,6 +514,10 @@ type StaffSession struct {
 	Payments      []StaffPayment    `json:"payments"`
 	// BillNumber is set once the session is closed.
 	BillNumber *string `json:"bill_number"`
+	// Requests are the table's open Call waiter / Request bill (C-42).
+	Requests []floor.ServiceRequestView `json:"requests"`
+	// MergedInto is set when this table was merged into another session (W-35).
+	MergedInto *uuid.UUID `json:"merged_into,omitempty"`
 }
 
 // StaffSessionView is the waiter's table screen (W-23, W-30, W-40): PIN, devices, allergies,
@@ -504,7 +533,15 @@ func (s *Service) StaffSessionView(ctx context.Context, outletID, sessionID uuid
 		return StaffSession{}, err
 	}
 	rounds, waiting := d.rounds()
-	out := StaffSession{Session: sv, Rounds: rounds, WaitingForPIN: waiting, Bill: d.bill(), Payments: []StaffPayment{}}
+	out := StaffSession{Session: sv, Rounds: rounds, WaitingForPIN: waiting, Bill: d.bill(), Payments: []StaffPayment{}, Requests: []floor.ServiceRequestView{}}
+	out.MergedInto = d.sess.MergedInto
+	reqs, err := q.ListSessionOpenServiceRequests(ctx, sessionID)
+	if err != nil {
+		return StaffSession{}, err
+	}
+	for _, r := range reqs {
+		out.Requests = append(out.Requests, floor.ServiceRequestView{ID: r.ID, Kind: r.Kind, Status: r.Status, CreatedAt: r.CreatedAt, SessionID: r.SessionID, TableNumber: sv.TableNumber})
+	}
 	pays, err := q.ListSessionPayments(ctx, sessionID)
 	if err != nil {
 		return StaffSession{}, err

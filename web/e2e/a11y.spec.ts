@@ -136,6 +136,17 @@ test("every screen meets WCAG 2.2 AA and the touch-target sizes", async ({ brows
   await w.getByRole("button", { name: "Void Masala Dosa" }).click();
   await audit(w, "waiter: void with manager approval");
   await w.keyboard.press("Escape");
+  for (const [button, screen] of [
+    ["Discount…", "waiter: discount"],
+    ["Split bill…", "waiter: split bill"],
+    ["Move table…", "waiter: move table"],
+  ] as const) {
+    await w.getByRole("button", { name: button }).click();
+    await expect(w.getByRole("dialog")).toBeVisible();
+    await audit(w, screen);
+    await targets(w, screen, 48);
+    await w.keyboard.press("Escape");
+  }
   await w.getByRole("button", { name: "Serve all ready" }).click();
   await w.getByRole("button", { name: "Record payment" }).click();
   await audit(w, "waiter: payment");
@@ -153,7 +164,7 @@ test("every screen meets WCAG 2.2 AA and the touch-target sizes", async ({ brows
   await audit(g, "guest: thank you");
 
   // The table is free again for the other tests.
-  const waiter = await waiterAuth(s.waiterPhone, s.waiterPin);
+  const waiter = await waiterAuth(s.apiWaiterPhone, s.apiWaiterPin);
   const fl = await call<{ areas: { tables: { number: string; state: string }[] }[] }>("GET", "/api/v1/staff/floor", waiter);
   expect(fl.areas.flatMap((a) => a.tables).find((t) => t.number === "T5")?.state).toBe("empty");
 

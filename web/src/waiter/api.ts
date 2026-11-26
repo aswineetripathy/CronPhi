@@ -1,5 +1,5 @@
 import type { ApiClient } from "../api/client";
-import type { BillDoc, Manager, PaymentMethod, CartLineInput, FloorSnapshot, Menu, MenuItem, PlaceResult, SeatRequest, SessionView, StaffSession, TableTile } from "../api/types";
+import type { BillDoc, Manager, PaymentMethod, SplitResult, CartLineInput, FloorSnapshot, Menu, MenuItem, PlaceResult, SeatRequest, SessionView, StaffSession, TableTile } from "../api/types";
 import type { PollResult } from "../live/live";
 
 const enc = encodeURIComponent;
@@ -42,5 +42,16 @@ export function waiterApi(api: ApiClient) {
     pay: (id: string, body: { method: PaymentMethod; amount: number; reference: string }, key: string) =>
       api.post<BillDoc>(`/api/v1/staff/sessions/${enc(id)}/payments`, body, { idempotencyKey: key }),
     close: (id: string, body: { reason?: string } & Partial<Approval>) => api.post<BillDoc>(`/api/v1/staff/sessions/${enc(id)}/close`, body),
+    discount: (id: string, body: { kind: "amount" | "percent"; value: number; reason: string } & Partial<Approval>) =>
+      api.post<BillDoc>(`/api/v1/staff/sessions/${enc(id)}/discounts`, body),
+    removeDiscount: (id: string, discountId: string, approval?: Approval) =>
+      api.post<BillDoc>(`/api/v1/staff/sessions/${enc(id)}/discounts/${enc(discountId)}/remove`, approval ?? {}),
+    split: (id: string, body: { mode: "equal"; ways: number } | { mode: "items"; groups: string[][] }) =>
+      api.post<SplitResult>(`/api/v1/staff/sessions/${enc(id)}/split`, body),
+    moveSession: (id: string, tableId: string, reservedParty = false) =>
+      api.post<SessionView>(`/api/v1/staff/sessions/${enc(id)}/move`, { table_id: tableId, reserved_party: reservedParty }),
+    merge: (intoId: string, fromId: string) => api.post<SessionView>(`/api/v1/staff/sessions/${enc(intoId)}/merge`, { from_session_id: fromId }),
+    billRequested: (id: string, requested: boolean) => api.post<SessionView>(`/api/v1/staff/sessions/${enc(id)}/bill-requested`, { requested }),
+    resolveRequest: (requestId: string) => api.post<void>(`/api/v1/staff/service-requests/${enc(requestId)}/resolve`),
   };
 }

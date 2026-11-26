@@ -189,7 +189,7 @@ func (d *sessionData) bill() calc.Bill {
 	}
 	ds := make([]calc.Discount, len(d.discounts))
 	for i, x := range d.discounts {
-		ds[i] = calc.Discount{Kind: x.Kind, Value: x.Value, Reason: x.Reason}
+		ds[i] = calc.Discount{ID: x.ID, Kind: x.Kind, Value: x.Value, Reason: x.Reason}
 	}
 	return calc.Compute(lines, ds, d.paid, d.rounding)
 }

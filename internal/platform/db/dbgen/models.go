@@ -107,6 +107,8 @@ type Discount struct {
 	ApprovedBy uuid.UUID
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	RemovedAt  *time.Time
+	RemovedBy  *uuid.UUID
 }
 
 type GuestDevice struct {
@@ -383,6 +385,7 @@ type TableSession struct {
 	Allergies      json.RawMessage
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	MergedInto     *uuid.UUID
 }
 
 type TaxClass struct {

@@ -32,6 +32,7 @@ export function StaffLiveProvider({ children }: { children: ReactNode }) {
     onEvent: (e) => {
       switch (e.type) {
         case "seat_request.created":
+        case "service_request.created":
           alertTone("info");
           break;
         case "order_item.status_changed":

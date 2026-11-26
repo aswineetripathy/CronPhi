@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { Link, NavLink, Outlet, useParams } from "react-router-dom";
+import { Link, NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
 import { ApiError, NetworkError, errorMessage } from "../api/client";
 import type { GuestSession, Menu } from "../api/types";
 import { BillView, ErrorAlert } from "../components/ui";
@@ -34,6 +34,7 @@ const cartKey = (sid: string) => `cart:${sid}`;
 /** "/s/:sid/*" — the table's session: menu, cart, my orders and bill, all live. */
 export function SessionShell() {
   const { sid } = useParams();
+  const nav = useNavigate();
   const sessionId = sid!;
   const [data, setData] = useState<GuestSession | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -45,6 +46,12 @@ export function SessionShell() {
   const loadSession = useCallback(async () => {
     try {
       const s = await guest.session(sessionId);
+      if (s.merged_into) {
+        // This table was merged into another (W-35): the phone belongs there now.
+        setStoredSession({ id: s.merged_into, table_number: "" });
+        nav(`/s/${s.merged_into}`, { replace: true });
+        return;
+      }
       setData(s);
       setError(null);
       setOffline(false);
@@ -60,7 +67,7 @@ export function SessionShell() {
         setData((prev) => prev ?? offlinePlaceholder(sessionId));
       } else setError(errorMessage(e));
     }
-  }, [sessionId]);
+  }, [sessionId, nav]);
 
   const loadMenu = useCallback(async () => {
     try {
@@ -145,7 +152,15 @@ export function SessionShell() {
       <TrainingBanner api={guestApi} />
       <header className="topbar spread">
         <strong>Table {value.data.session.table_number}</strong>
-        {!value.data.verified && <span className="small muted">PIN needed at your first order</span>}
+        {!value.data.verified ? (
+          <span className="small muted">PIN needed at your first order</span>
+        ) : value.data.open_requests.includes("call_waiter") ? (
+          <span className="small" role="status">
+            A waiter is on the way
+          </span>
+        ) : (
+          <CallWaiter sessionId={sessionId} onDone={reloadSession} />
+        )}
       </header>
       <Outlet />
       <nav className="tabs" aria-label="Sections">
@@ -221,5 +236,27 @@ function offlinePlaceholder(sessionId: string): GuestSession {
     rounds: [],
     bill: null,
     my_pending: [],
+    open_requests: [],
   };
+}
+
+/** C-42: one tap; repeated taps within a minute are merged by the server. */
+function CallWaiter({ sessionId, onDone }: { sessionId: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="btn"
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        guest
+          .serviceRequest(sessionId, "call_waiter")
+          .then(onDone)
+          .catch(() => undefined)
+          .finally(() => setBusy(false));
+      }}
+    >
+      Call waiter
+    </button>
+  );
 }

@@ -2,8 +2,31 @@
 
 The table-ordering system described in [PRD.md](PRD.md): a Go backend (a modular monolith on
 PostgreSQL) and React front-ends for guests, waiters and the kitchen. Phases 0 (Foundations),
-1 (floor and ordering), 2 (kitchen and billing) and **3 (hardening)** are built (PRD §11.1). Next is
-Phase 4, the pilot. The admin console UI isn't built yet; its APIs are.
+1 (floor and ordering), 2 (kitchen and billing), 3 (hardening) and **5 (P1 features)** are built (PRD
+§11.1). Phase 4 is the pilot, which is operational. The admin console UI isn't built yet; its APIs
+are.
+
+## Phase 5 status (P1 features)
+
+| Scope (PRD §11.1) | Delivered |
+| --- | --- |
+| **Discounts (W-41)** | Amount or %, reason required, manager only: a manager's login, or a manager's PIN entered on the waiter's device. Applied live to the bill, and a manager can remove one (the record is kept). Attributed to staff in the reports |
+| **Split bill (W-44)** | **Equally** (what is still due, in N shares) or **by item** (every line assigned to a share; each share carries its own tax and a proportional part of the discount and round-off). Shares always add up to the paisa (2,000 randomized bills tested). The table screen keeps the plan and ticks off each share as it's paid. One tax invoice stays the legal bill |
+| **Move tables (W-35, §10.5)** | Orders, bill, phones and PIN follow the session; the old table becomes Empty; the guests' screens show the new table number |
+| **Merge tables (W-35)** | Another table's session joins this bill. Its rounds are renumbered after this one's, and its phones (still verified) and allergies move across. It closes without a bill number and points at the merged session, so its phones follow automatically. A table that has already taken payments can't be merged (payments are append-only) |
+| **Call waiter / Request bill (C-42)** | Guest buttons (PIN-verified phones); taps within 60 s merge; the waiter gets a sound alert, a "Calling" badge and a Needs-action entry, and marks it Done. Request bill pauses guest ordering (section 4); the waiter can **Resume ordering** or request the bill on the table's behalf |
+| **Reports (A-07)** | `GET /api/v1/admin/reports/{daily-sales, item-sales, voids-discounts, prep-times, table-turns}?from=&to=[&format=csv]`: daily sales with payment methods and unpaid bills, item sales with voids, voids and discounts by staff and approver, average cook and ticket time per dish against its target, and table turns. Dates are in the outlet's time zone; CSV amounts are in rupees |
+
+Tests: `internal/app/phase5_test.go` (every rule above), `internal/billing/calc/split_test.go`
+(exactness), and `web/e2e/p1.spec.ts`, which drives the whole flow in the browser: call waiter,
+move, merge with the second phone following, request bill, a 10% discount approved by the manager's
+PIN, an equal split collected share by share, and close. The new dialogs are in the accessibility
+audit, and every new route is in the authorization matrix.
+
+Other P1 items in the PRD that weren't on the Phase 5 list and aren't built yet: menu search and
+filters (C-13), dietary tags (C-24), floor filters and "My tables" (W-04), table assignment (W-36),
+waiter approval of rounds after Request bill (B-04), multi-screen KDS sync (K-11, which works but
+isn't specifically tested), and the audit log viewer (A-08).
 
 ## Phase 3 status (hardening)
 
@@ -209,6 +232,7 @@ internal/floor        areas, tables, QR codes, table state, seat requests, sessi
 internal/ordering     cart pricing, placing orders, rounds, item lifecycle (serve, void, recall), session views
 internal/kitchen      KDS ticket board and routes
 internal/training     staff training mode (training outlet: copy, trainee logins, reset)
+internal/reports      owner reports (A-07), JSON and CSV
 cmd/loadtest          PRD 10.1 load test (scripts/loadtest.sh runs it against a fresh server)
 internal/billing      payments, closing, bill numbers, snapshots, PDF (arithmetic in billing/calc)
 internal/events       outbox, tailer, hub, /ws, /events
@@ -259,6 +283,10 @@ response back, with `Idempotent-Replayed: true`.
 | `GET /api/v1/kds/tickets[?view=recall]`, `POST /api/v1/kds/orders/{id}/ack-allergy`, `POST /api/v1/kds/order-items/status` (`item_ids`, `status`), `POST /api/v1/kds/orders/{id}/recall` (`reason`), `POST /api/v1/kds/heartbeat` | KDS device (or chef login) |
 | `GET /api/v1/guest/sessions/{id}/bill`, `GET …/bill.pdf` (after closing) | Guest who was at the table |
 | `GET /api/v1/outlet` (name, `training`) | Any signed-in app |
+| `POST /api/v1/staff/sessions/{id}/discounts` (`kind`, `value`, `reason`, approval), `POST …/discounts/{discount_id}/remove`, `POST …/split` (`mode: equal`, `ways` or `mode: items`, `groups`) | Waiter, manager (discounts need a manager) |
+| `POST /api/v1/staff/sessions/{id}/move` (`table_id`), `POST …/merge` (`from_session_id`), `POST …/bill-requested` (`requested`), `POST /api/v1/staff/service-requests/{id}/resolve` | Waiter, manager |
+| `POST /api/v1/guest/sessions/{id}/service-requests` (`kind: call_waiter or bill`) | PIN-verified guest |
+| `GET /api/v1/admin/reports/{name}?from=&to=&format=csv` | Admin |
 | `GET /api/v1/staff/auth/training` (the training outlet for the login switch), `GET /api/v1/admin/training`, `POST /api/v1/admin/training/reset` | Anyone / Admin |
 | `GET /ws?since=<seq>`, `GET /api/v1/events?since=<seq>` | Staff, KDS, guest |
 | `GET /healthz`, `GET /readyz`; Prometheus on `METRICS_ADDR` | — |
@@ -327,6 +355,8 @@ Event types so far:
 | `order.allergy_acknowledged`, `order.allergy_changed` | staff, kitchen |
 | `payment.recorded` | staff, session |
 | `session.closed` (bill number, total) | staff, kitchen, session, device |
+| `session.moved`, `session.merged` | staff, kitchen, session |
+| `session.status_changed` (bill requested / resumed), `service_request.created` · `.resolved`, `discount.applied` | staff, session |
 
 Clients store the highest `seq` they have applied, ignore anything at or below it, and reconnect
 with `?since=<seq>` after any close.
