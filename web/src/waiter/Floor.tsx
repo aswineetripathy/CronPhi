@@ -18,6 +18,21 @@ type Dialog =
 
 const stateLabel = { empty: "Empty", reserved: "Reserved", booked: "Booked" } as const;
 
+/** W-04: area and "My tables" filters, remembered on this device. */
+interface FloorFilter {
+  area: string | null;
+  mine: boolean;
+}
+const FILTER_KEY = "cronphi.floor.filter";
+function loadFilter(): FloorFilter {
+  try {
+    const f = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "") as Partial<FloorFilter>;
+    return { area: typeof f.area === "string" ? f.area : null, mine: f.mine === true };
+  } catch {
+    return { area: null, mine: false };
+  }
+}
+
 export function Floor() {
   const auth = useAuth();
   const api = useMemo(() => waiterApi(auth.api), [auth.api]);
@@ -28,6 +43,11 @@ export function Floor() {
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState(false);
+  const [filter, setFilterState] = useState<FloorFilter>(loadFilter);
+  const setFilter = (f: FloorFilter) => {
+    setFilterState(f);
+    localStorage.setItem(FILTER_KEY, JSON.stringify(f));
+  };
 
   const load = useCallback(async () => {
     try {
@@ -89,6 +109,18 @@ export function Floor() {
   const requests = new Map(snap.seat_requests.map((r) => [r.id, r]));
   const tiles = snap.areas.flatMap((a) => a.tables);
   const tileById = new Map(tiles.map((t) => [t.id, t]));
+  const me = auth.staff?.id;
+  // An area that no longer exists (archived) stops filtering.
+  const area = filter.area && snap.areas.some((a) => a.id === filter.area) ? filter.area : null;
+  const shownTile = (t: TableTile) => !filter.mine || t.assigned_to?.id === me;
+  const areas = snap.areas
+    .filter((a) => area === null || a.id === area)
+    .map((a) => ({ ...a, tables: a.tables.filter(shownTile) }));
+  const visible = new Set(areas.flatMap((a) => a.tables.map((t) => t.id)));
+  const filtering = area !== null || filter.mine;
+  const actions = filtering ? snap.needs_action.filter((a) => visible.has(a.table_id)) : snap.needs_action;
+  const hidden = snap.needs_action.length - actions.length;
+  const myCount = tiles.filter((t) => t.assigned_to?.id === me).length;
 
   return (
     <>
@@ -106,11 +138,40 @@ export function Floor() {
             {snap.kitchen.last_seen ? ` since ${timeOf(snap.kitchen.last_seen)}` : ""} — orders may not be seen. Read new orders to the kitchen.
           </div>
         )}
+        <nav className="row floor-filter" aria-label="Filter tables">
+          <button aria-pressed={filter.mine} className={filter.mine ? "btn-primary" : ""} onClick={() => setFilter({ ...filter, mine: !filter.mine })}>
+            My tables ({myCount})
+          </button>
+          <span className="filter-sep" aria-hidden="true" />
+          <button aria-pressed={area === null} className={area === null ? "btn-primary" : ""} onClick={() => setFilter({ ...filter, area: null })}>
+            All areas
+          </button>
+          {snap.areas.map((a) => (
+            <button key={a.id} aria-pressed={area === a.id} className={area === a.id ? "btn-primary" : ""} onClick={() => setFilter({ ...filter, area: a.id })}>
+              {a.name}
+            </button>
+          ))}
+          <span className="grow" />
+          <button onClick={() => nav("/waiter/assign")}>Assign tables</button>
+        </nav>
+        {filter.mine && myCount === 0 && (
+          <div className="alert alert-info">
+            No tables are assigned to you yet. <button className="btn-link" onClick={() => nav("/waiter/assign")}>Assign tables</button>
+          </div>
+        )}
         <section aria-labelledby="needs" className="stack">
-          <h2 id="needs">Needs action ({snap.needs_action.length})</h2>
-          {snap.needs_action.length === 0 && <p className="muted">Nothing waiting.</p>}
+          <h2 id="needs">Needs action ({actions.length})</h2>
+          {actions.length === 0 && <p className="muted">Nothing waiting{filtering ? " at these tables" : ""}.</p>}
+          {hidden > 0 && (
+            <p className="small" role="status">
+              {hidden} more at other tables.{" "}
+              <button className="btn-link" onClick={() => setFilter({ area: null, mine: false })}>
+                Show all tables
+              </button>
+            </p>
+          )}
           <ul className="list-plain card">
-            {snap.needs_action.map((a) => (
+            {actions.map((a) => (
               <ActionRow
                 key={a.kind + a.id}
                 action={a}
@@ -127,9 +188,10 @@ export function Floor() {
           </ul>
         </section>
 
-        {snap.areas.map((area) => (
+        {areas.map((area) => (
           <section key={area.id} className="stack" aria-label={area.name}>
             <h2>{area.name}</h2>
+            {area.tables.length === 0 && <p className="small muted">None of your tables here.</p>}
             <div className="grid-tables">
               {area.tables.map((t) => (
                 <button
@@ -149,12 +211,14 @@ export function Floor() {
                         : `Seats ${t.capacity}`}
                     {t.session?.has_allergies && <strong> · ALLERGY</strong>}
                   </div>
+                  {t.assigned_to && <div className="small assigned">{t.assigned_to.id === me ? "Yours" : t.assigned_to.name}</div>}
                   <div className="badges">
                     {t.badges.ready_items > 0 && <span className="badge">{t.badges.ready_items} ready</span>}
                     {t.badges.call_waiter > 0 && <span className="badge">Calling</span>}
                     {t.badges.seat_requests > 0 && <span className="badge badge-info">{t.badges.seat_requests} request</span>}
                     {t.badges.pin_lockouts > 0 && <span className="badge">PIN lock</span>}
                     {t.badges.pending_pin_orders > 0 && <span className="badge badge-warn">waiting PIN</span>}
+                    {t.badges.awaiting_approval > 0 && <span className="badge badge-warn">Approve order</span>}
                     {t.badges.bill_requested && <span className="badge badge-info">Bill</span>}
                   </div>
                 </button>
@@ -304,6 +368,7 @@ function ActionRow(props: {
     call_waiter: "Calling the waiter",
     pin_lockout: "Phone locked after wrong PINs",
     pending_pin: "Order waiting for the PIN",
+    round_approval: "Order waiting for your approval",
     bill_requested: "Bill requested",
     open_after_closing: "Still open after closing time",
     seat_request: "Seat request",

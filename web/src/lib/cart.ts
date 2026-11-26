@@ -9,10 +9,14 @@ export interface CartEntry {
   modifier_names: string[];
   note: string;
   price_version: number;
+  /** Dietary preference tags for this line (C-24). Older stored carts don't have it. */
+  tags?: string[];
 }
 
 export interface Cart {
   entries: CartEntry[];
+  /** Dietary preference tags for the whole round (C-24). */
+  tags?: string[];
   /** Idempotency-Key of the submission in flight; reused for retries and the PIN step (C-30). */
   pendingKey: string | null;
   /** Fingerprint of the cart the pending key was issued for; any change issues a new key. */
@@ -30,11 +34,31 @@ export function toInput(cart: Cart): CartLineInput[] {
     modifier_ids: e.modifier_ids,
     note: e.note,
     price_version: e.price_version,
+    ...(e.tags?.length ? { tags: e.tags } : {}),
   }));
 }
 
+/** The round's tags, if any (sent only when there are some). */
+export function roundTags(cart: Cart): { tags?: string[] } {
+  return cart.tags?.length ? { tags: cart.tags } : {};
+}
+
 export function fingerprint(cart: Cart): string {
-  return JSON.stringify(toInput(cart));
+  // Unchanged for carts without round tags, so a stored pending key still matches.
+  const items = JSON.stringify(toInput(cart));
+  return cart.tags?.length ? items + "|" + JSON.stringify(cart.tags) : items;
+}
+
+export function setRoundTags(cart: Cart, tags: string[]): Cart {
+  return { ...cart, tags };
+}
+
+/** Keeps only tags the outlet still offers (an admin may have changed the list). */
+export function pruneTags(cart: Cart, offered: string[]): Cart {
+  const ok = (t: string) => offered.includes(t);
+  const lines = cart.entries.map((e) => (e.tags?.some((t) => !ok(t)) ? { ...e, tags: e.tags.filter(ok) } : e));
+  const changed = lines.some((e, i) => e !== cart.entries[i]) || (cart.tags?.some((t) => !ok(t)) ?? false);
+  return changed ? { ...cart, entries: lines, tags: cart.tags?.filter(ok) } : cart;
 }
 
 /** The key for submitting this cart: the same while the cart is unchanged, a new one otherwise. */

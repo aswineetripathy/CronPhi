@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { ApiError, createClient, errorMessage } from "../api/client";
 import type { Board, Ticket } from "../api/types";
 import { TrainingBanner } from "../components/TrainingBanner";
-import { ErrorAlert, Modal, useNow } from "../components/ui";
+import { ErrorAlert, Modal, Tags, useNow } from "../components/ui";
 import { alertTone, getVolume, setVolume, unlockAudio } from "../lib/alert";
 import type { PollResult } from "../live/live";
 import { useDebounced, useLive } from "../live/useLive";
@@ -208,6 +208,11 @@ function KitchenBoard({ token, onSignOut }: { token: string; onSignOut: () => vo
             )}
           </div>
         )}
+        {t.tags.length > 0 && (
+          <div className="kds-diet" aria-label="Dietary preferences for the whole order">
+            WHOLE ORDER: <Tags tags={t.tags} />
+          </div>
+        )}
         <ul className="list-plain">
           {t.items.map((i) => (
             <li key={i.id} className={i.status === "voided" ? "item-void" : ""}>
@@ -229,6 +234,11 @@ function KitchenBoard({ token, onSignOut }: { token: string; onSignOut: () => vo
                 {(i.status === "ready" || i.status === "served") && <span className="chip chip-ready">{i.status === "ready" ? "Ready" : "Served"}</span>}
               </div>
               {i.modifiers.length > 0 && <div className="kds-mods">{i.modifiers.join(", ")}</div>}
+              {i.tags.length > 0 && (
+                <div className="kds-diet">
+                  <Tags tags={i.tags} />
+                </div>
+              )}
               {i.note && <div className="kds-note">“{i.note}”</div>}
               {i.status === "voided" && i.void_reason && <div className="small">Cancelled: {i.void_reason}</div>}
             </li>

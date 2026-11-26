@@ -988,6 +988,45 @@ func (q *Queries) ListOtherPendingSeatRequestsForTable(ctx context.Context, arg 
 	return items, nil
 }
 
+const listPendingApprovalOrders = `-- name: ListPendingApprovalOrders :many
+SELECT o.id, o.session_id, o.created_at, ts.table_id
+FROM orders o JOIN table_sessions ts ON ts.id = o.session_id
+WHERE o.outlet_id = $1 AND o.status = 'pending_approval'
+ORDER BY o.created_at
+`
+
+type ListPendingApprovalOrdersRow struct {
+	ID        uuid.UUID
+	SessionID uuid.UUID
+	CreatedAt time.Time
+	TableID   uuid.UUID
+}
+
+func (q *Queries) ListPendingApprovalOrders(ctx context.Context, outletID uuid.UUID) ([]ListPendingApprovalOrdersRow, error) {
+	rows, err := q.db.Query(ctx, listPendingApprovalOrders, outletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingApprovalOrdersRow{}
+	for rows.Next() {
+		var i ListPendingApprovalOrdersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.CreatedAt,
+			&i.TableID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingPinOrders = `-- name: ListPendingPinOrders :many
 SELECT o.id, o.session_id, o.placed_by_device, o.created_at, o.expires_at, ts.table_id
 FROM orders o JOIN table_sessions ts ON ts.id = o.session_id

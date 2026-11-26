@@ -1,5 +1,6 @@
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { TrainingBanner } from "../components/TrainingBanner";
+import { AssignPage } from "./AssignPage";
 import { AuthProvider, useAuth } from "./auth";
 import { Floor } from "./Floor";
 import { StaffLiveProvider } from "./live";
@@ -36,6 +37,7 @@ function Shell() {
           <Route index element={<Floor />} />
           <Route path="sessions/:id" element={<SessionPage />} />
           <Route path="menu" element={<MenuPage />} />
+          <Route path="assign" element={<AssignPage />} />
           <Route path="*" element={<Navigate to="/waiter" replace />} />
         </Routes>
       )}

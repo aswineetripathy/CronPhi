@@ -94,6 +94,8 @@ export interface OutletSettings {
   pin_lockout_minutes: number;
   table_pin_regen_attempts: number;
   closing_time: string;
+  /** Dietary preference tags guests can apply (C-24). */
+  dietary_tags: string[];
 }
 
 export interface Outlet {
@@ -114,6 +116,29 @@ export interface TrainingInfo {
   manager: { phone: string; pin?: string };
   kds_token?: string;
   tables: { number: string; qr_url: string }[];
+}
+
+export interface AuditEntry {
+  id: UUID;
+  at: string;
+  actor: { type: "staff" | "device" | "guest" | "system"; id: UUID | null; name: string };
+  device: { id: UUID; kind: "waiter" | "kds" | "admin" | "guest"; name: string } | null;
+  action: string;
+  entity: string;
+  entity_id: UUID | null;
+  table_id: UUID | null;
+  table_number: string | null;
+  before: unknown;
+  after: unknown;
+  ip?: string;
+}
+
+export interface AuditPage {
+  timezone: string;
+  from: string;
+  to: string;
+  entries: AuditEntry[];
+  next?: string;
 }
 
 export interface Report {
@@ -183,6 +208,12 @@ export function adminApi(api: ApiClient) {
     // training
     training: () => api.get<TrainingInfo>("/api/v1/admin/training"),
     resetTraining: () => api.post<TrainingInfo>("/api/v1/admin/training/reset"),
+    // audit log (A-08)
+    audit: (f: { from: string; to: string; table_id?: string; staff_id?: string; action?: string; before?: string }) =>
+      api.get<AuditPage>(
+        "/api/v1/admin/audit?" + new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][]).toString(),
+      ),
+    auditActions: () => api.get<{ actions: string[] }>("/api/v1/admin/audit/actions"),
     // reports
     report: (name: string, from: string, to: string) => api.get<Report>(`/api/v1/admin/reports/${enc(name)}?from=${enc(from)}&to=${enc(to)}`),
   };

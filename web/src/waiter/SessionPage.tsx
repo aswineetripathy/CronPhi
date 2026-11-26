@@ -34,6 +34,7 @@ export function SessionPage() {
   const [paying, setPaying] = useState(false);
   const [closing, setClosing] = useState(false);
   const [tool, setTool] = useState<null | "discount" | "split" | "move" | "merge">(null);
+  const [declining, setDeclining] = useState<string | null>(null);
   const [removing, setRemoving] = useState<StaffSession["bill"]["discounts"][number] | null>(null);
   const [payPreset, setPayPreset] = useState<{ amount: number; reference: string; index: number } | null>(null);
   // The split the waiter is collecting, share by share (W-44); kept until every share is paid.
@@ -152,9 +153,29 @@ export function SessionPage() {
         )}
         {s.status === "bill_requested" && !closed && (
           <div className="alert alert-info" role="status">
-            The bill has been requested: guests can’t order more until you resume ordering.
+            The bill has been requested: anything more the guests order waits for your approval until you resume ordering.
           </div>
         )}
+        {data.awaiting_approval.map((o) => (
+          <RoundCard
+            key={o.id}
+            order={o}
+            staff
+            header={
+              <div className="alert alert-warn stack" role="status">
+                <strong>The table ordered this after asking for the bill. Send it to the kitchen?</strong>
+                <div className="row">
+                  <button className="btn-primary" disabled={busy} onClick={() => void run(() => api.approveRound(o.id))}>
+                    Approve and send<span className="sr-only"> this order</span>
+                  </button>
+                  <button disabled={busy} onClick={() => setDeclining(o.id)}>
+                    Decline<span className="sr-only"> this order</span>
+                  </button>
+                </div>
+              </div>
+            }
+          />
+        ))}
         {data.requests.map((r) => (
           <div key={r.id} className="alert alert-warn spread" role="status">
             <strong>
@@ -381,6 +402,17 @@ export function SessionPage() {
         />
       )}
       {voiding && <VoidDialog item={voiding} onClose={() => setVoiding(null)} onDone={() => { setVoiding(null); reload(); }} />}
+      {declining && (
+        <DeclineDialog
+          onClose={() => setDeclining(null)}
+          onDecline={(reason) =>
+            run(async () => {
+              await api.rejectRound(declining, reason);
+              setDeclining(null);
+            })
+          }
+        />
+      )}
       {tool === "discount" && <DiscountDialog sessionId={sid} onClose={() => setTool(null)} onDone={() => { setTool(null); reload(); }} />}
       {removing && <RemoveDiscountDialog sessionId={sid} discount={removing} onClose={() => setRemoving(null)} onDone={() => { setRemoving(null); reload(); }} />}
       {tool === "split" && (
@@ -719,6 +751,7 @@ function OrderComposer(props: { sessionId: string; onClose: () => void; onPlaced
       {open && (
         <ItemChooser
           item={open}
+          dietaryTags={menu?.dietary_tags}
           addLabel="Add"
           onClose={() => setOpen(null)}
           onAdd={(ch) => {
@@ -727,6 +760,33 @@ function OrderComposer(props: { sessionId: string; onClose: () => void; onPlaced
           }}
         />
       )}
+    </Modal>
+  );
+}
+
+/** B-04: decline a round placed after Request bill; the guest's phone shows the reason. */
+function DeclineDialog(props: { onClose: () => void; onDecline: (reason: string) => Promise<unknown> }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal title="Decline this order?" onClose={props.onClose}>
+      <div className="field">
+        <label htmlFor="drs">Reason for the guest (optional)</label>
+        <input id="drs" maxLength={200} placeholder="e.g. The kitchen has closed" value={reason} onChange={(e) => setReason(e.target.value)} />
+      </div>
+      <div className="row">
+        <button onClick={props.onClose}>Cancel</button>
+        <button
+          className="btn-danger grow"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void props.onDecline(reason.trim()).finally(() => setBusy(false));
+          }}
+        >
+          Decline order
+        </button>
+      </div>
     </Modal>
   );
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/aswineetripathy/cronphi/internal/audit"
 	"github.com/aswineetripathy/cronphi/internal/auth"
+	"github.com/aswineetripathy/cronphi/internal/events"
 	"github.com/aswineetripathy/cronphi/internal/platform/crypto"
 	"github.com/aswineetripathy/cronphi/internal/platform/db"
 	"github.com/aswineetripathy/cronphi/internal/platform/db/dbgen"
@@ -27,6 +28,9 @@ const totpIssuer = "CronPhi"
 type Service struct {
 	db   *db.DB
 	auth *auth.Service
+	// OnSettingsChanged runs after a settings update commits (the menu cache drops the outlet,
+	// since the menu carries the dietary tags).
+	OnSettingsChanged func(outletID uuid.UUID)
 }
 
 func NewService(d *db.DB, a *auth.Service) *Service { return &Service{db: d, auth: a} }
@@ -157,8 +161,17 @@ func (s *Service) UpdateSettings(ctx context.Context, outletID uuid.UUID, p Sett
 		if out, err = outletView(o); err != nil {
 			return err
 		}
+		// Open menus refresh (other instances drop their cached menu through the tailer): the menu
+		// carries the dietary tags and the currency.
+		if err := events.Emit(ctx, q, outletID, "menu.updated", map[string]any{"entity": "settings", "id": outletID, "action": "updated"},
+			events.StaffTopic(outletID), events.KitchenTopic(outletID), events.GuestsTopic(outletID)); err != nil {
+			return err
+		}
 		return audit.Record(ctx, q, audit.Entry{OutletID: outletID, Action: "settings.updated", Entity: "outlet", EntityID: outletID, Before: before, After: out})
 	})
+	if err == nil && s.OnSettingsChanged != nil {
+		s.OnSettingsChanged(outletID)
+	}
 	return out, err
 }
 

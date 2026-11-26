@@ -17,6 +17,8 @@ export interface Seed {
   qrT6: string;
   qrT7: string;
   qrT8: string;
+  qrT9: string;
+  qrT10: string;
   managerPin: string;
   /** A second admin for the admin-console test (TOTP steps are single-use per account). */
   consoleEmail: string;
@@ -113,7 +115,7 @@ export default async function globalSetup() {
   const t4 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T4", area_id: area.id, capacity: 4 });
   const t5 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T5", area_id: area.id, capacity: 4 });
   const extra: Obj[] = [];
-  for (const n of ["T6", "T7", "T8"]) extra.push(await api<Obj>("POST", "/api/v1/admin/tables", t, { number: n, area_id: area.id, capacity: 4 }));
+  for (const n of ["T6", "T7", "T8", "T9", "T10"]) extra.push(await api<Obj>("POST", "/api/v1/admin/tables", t, { number: n, area_id: area.id, capacity: 4 }));
   const apiW = await api<{ secrets: { pin: string } }>("POST", "/api/v1/admin/staff", t, { name: "API waiter", phone: "+919800000011", roles: ["waiter"] });
   const consoleAdmin = await api<{ secrets: { totp_secret: string } }>("POST", "/api/v1/admin/staff", t, {
     name: "Console admin", email: "console@e2e.test", password: "console-password-123", roles: ["admin"],
@@ -123,7 +125,7 @@ export default async function globalSetup() {
 
   const kds = await api<{ device_token: string }>("POST", "/api/v1/admin/devices", t, { kind: "kds", name: "Kitchen" });
   const seed: Seed = {
-    qrT1: t1.qr_code!, qrT2: t2.qr_code!, qrT3: t3.qr_code!, qrT4: t4.qr_code!, qrT5: t5.qr_code!, qrT6: extra[0]!.qr_code!, qrT7: extra[1]!.qr_code!, qrT8: extra[2]!.qr_code!,
+    qrT1: t1.qr_code!, qrT2: t2.qr_code!, qrT3: t3.qr_code!, qrT4: t4.qr_code!, qrT5: t5.qr_code!, qrT6: extra[0]!.qr_code!, qrT7: extra[1]!.qr_code!, qrT8: extra[2]!.qr_code!, qrT9: extra[3]!.qr_code!, qrT10: extra[4]!.qr_code!,
     managerPin: mgr.secrets.pin, consoleEmail: "console@e2e.test", consolePassword: "console-password-123", consoleSecret: consoleAdmin.secrets.totp_secret, apiWaiterPhone: "+919800000011", apiWaiterPin: apiW.secrets.pin, waiterPhone: "+919800000009", waiterPin: w.secrets.pin, kdsToken: kds.device_token, adminSecret: secret, pid: proc.pid!,
   };
   writeFileSync(join(stateDir, "seed.json"), JSON.stringify(seed));
