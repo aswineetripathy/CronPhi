@@ -7,6 +7,8 @@ import type { StaffLogin } from "../api/types";
 
 interface AuthState {
   staff: StaffLogin["staff"] | null;
+  /** Signed in with a second factor (admin screens need it). */
+  mfa: boolean;
   ready: boolean;
   api: ApiClient;
   login: (body: Record<string, string>) => Promise<void>;
@@ -33,12 +35,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inflight = useRef<Promise<boolean> | null>(null);
   const [staff, setStaff] = useState<StaffLogin["staff"] | null>(null);
+  const [mfa, setMfa] = useState(false);
   const [ready, setReady] = useState(false);
 
   const apply = useCallback((s: StaffLogin | null) => {
     if (timer.current) clearTimeout(timer.current);
     token.current = s?.access_token ?? null;
     setStaff(s?.staff ?? null);
+    setMfa(s?.mfa ?? false);
     if (s) {
       // Refresh a minute before the 15-minute token expires.
       const ms = Math.max(10_000, new Date(s.expires_at).getTime() - Date.now() - 60_000);
@@ -83,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthState>(
     () => ({
       staff,
+      mfa,
       ready,
       api,
       refresh,
@@ -97,7 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       },
     }),
-    [staff, ready, api, refresh, apply],
+    [staff, mfa, ready, api, refresh, apply],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
