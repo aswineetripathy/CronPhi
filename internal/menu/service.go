@@ -2,9 +2,12 @@ package menu
 
 import (
 	"context"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/aswineetripathy/cronphi/internal/audit"
 	"github.com/aswineetripathy/cronphi/internal/events"
@@ -16,9 +19,35 @@ import (
 type Service struct {
 	db  *db.DB
 	now func() time.Time
+
+	// The guest/staff menu is the same for everyone at an outlet and is fetched by every phone at
+	// once when service starts, so it is cached per outlet. Writes on this instance invalidate it
+	// immediately; writes on other instances invalidate it through the event tailer (InvalidateOn)
+	// before the event reaches any client. The TTL bounds staleness of time-based category windows.
+	// Ordering never trusts it: prices and availability are re-checked from the database.
+	mu    sync.Mutex
+	cache map[uuid.UUID]cachedMenu
+	gen   uint64 // bumped on every invalidation; a build that raced one is not stored
+	group singleflight.Group
 }
 
-func NewService(d *db.DB) *Service { return &Service{db: d, now: time.Now} }
+type cachedMenu struct {
+	menu *Menu
+	at   time.Time
+}
+
+const menuCacheTTL = 30 * time.Second
+
+func NewService(d *db.DB) *Service {
+	return &Service{db: d, now: time.Now, cache: map[uuid.UUID]cachedMenu{}}
+}
+
+// InvalidateOn reacts to an outbox event from any instance (wired to the tailer).
+func (s *Service) InvalidateOn(eventType string, outletID uuid.UUID) {
+	if strings.HasPrefix(eventType, "menu") {
+		s.bump(outletID)
+	}
+}
 
 // Every menu write emits menu.updated to staff, kitchen and all guests so open menus refresh.
 func emitMenuUpdated(ctx context.Context, q *dbgen.Queries, outletID uuid.UUID, entity string, id uuid.UUID, action string) error {
@@ -64,6 +93,37 @@ type MenuItem struct {
 
 // GetMenu assembles the menu. Staff views include tax classes; guest views never show tax (C-15).
 func (s *Service) GetMenu(ctx context.Context, outletID uuid.UUID, includeTax bool) (*Menu, error) {
+	if includeTax {
+		return s.buildMenu(ctx, outletID, true) // admin view: always fresh
+	}
+	s.mu.Lock()
+	c, ok := s.cache[outletID]
+	gen := s.gen
+	s.mu.Unlock()
+	if ok && s.now().Sub(c.at) < menuCacheTTL {
+		return c.menu, nil
+	}
+	// Concurrent misses share one build.
+	v, err, _ := s.group.Do(outletID.String(), func() (any, error) {
+		m, err := s.buildMenu(context.WithoutCancel(ctx), outletID, false)
+		if err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		// Don't store a menu built before an invalidation that raced with the build.
+		if s.gen == gen {
+			s.cache[outletID] = cachedMenu{menu: m, at: s.now()}
+		}
+		s.mu.Unlock()
+		return m, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.(*Menu), nil
+}
+
+func (s *Service) buildMenu(ctx context.Context, outletID uuid.UUID, includeTax bool) (*Menu, error) {
 	q := s.db.Q()
 	o, err := q.GetOutlet(ctx, outletID)
 	if err != nil {
@@ -166,6 +226,7 @@ func (s *Service) CreateTaxClass(ctx context.Context, outletID uuid.UUID, in Tax
 }
 
 func (s *Service) UpdateTaxClass(ctx context.Context, outletID, id uuid.UUID, p TaxClassPatch) (TaxClass, error) {
+	defer s.bump(outletID)
 	var out dbgen.TaxClass
 	err := s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetTaxClass(ctx, dbgen.GetTaxClassParams{OutletID: outletID, ID: id})
@@ -230,6 +291,7 @@ func (s *Service) ListCategories(ctx context.Context, outletID uuid.UUID) ([]Cat
 }
 
 func (s *Service) CreateCategory(ctx context.Context, outletID uuid.UUID, in CategoryInput) (Category, error) {
+	defer s.bump(outletID)
 	from, to, err := categoryWindow(in)
 	if err != nil {
 		return Category{}, err
@@ -253,6 +315,7 @@ func (s *Service) CreateCategory(ctx context.Context, outletID uuid.UUID, in Cat
 }
 
 func (s *Service) UpdateCategory(ctx context.Context, outletID, id uuid.UUID, p CategoryPatch) (Category, error) {
+	defer s.bump(outletID)
 	var out dbgen.MenuCategory
 	err := s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetCategory(ctx, dbgen.GetCategoryParams{OutletID: outletID, ID: id})
@@ -292,6 +355,7 @@ func (s *Service) UpdateCategory(ctx context.Context, outletID, id uuid.UUID, p 
 }
 
 func (s *Service) ArchiveCategory(ctx context.Context, outletID, id uuid.UUID) error {
+	defer s.bump(outletID)
 	return s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetCategory(ctx, dbgen.GetCategoryParams{OutletID: outletID, ID: id})
 		if err != nil {
@@ -363,6 +427,7 @@ func (s *Service) loadItem(ctx context.Context, q *dbgen.Queries, outletID, id u
 }
 
 func (s *Service) CreateItem(ctx context.Context, outletID uuid.UUID, in ItemInput) (Item, error) {
+	defer s.bump(outletID)
 	var out Item
 	err := s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		if err := checkItemRefs(ctx, q, outletID, in); err != nil {
@@ -390,6 +455,7 @@ func (s *Service) CreateItem(ctx context.Context, outletID uuid.UUID, in ItemInp
 }
 
 func (s *Service) UpdateItem(ctx context.Context, outletID, id uuid.UUID, p ItemPatch) (Item, error) {
+	defer s.bump(outletID)
 	var out Item
 	err := s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetItemForUpdate(ctx, dbgen.GetItemForUpdateParams{OutletID: outletID, ID: id})
@@ -455,6 +521,7 @@ func (s *Service) UpdateItem(ctx context.Context, outletID, id uuid.UUID, p Item
 }
 
 func (s *Service) ArchiveItem(ctx context.Context, outletID, id uuid.UUID) error {
+	defer s.bump(outletID)
 	return s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetItemForUpdate(ctx, dbgen.GetItemForUpdateParams{OutletID: outletID, ID: id})
 		if err != nil {
@@ -473,6 +540,7 @@ func (s *Service) ArchiveItem(ctx context.Context, outletID, id uuid.UUID) error
 
 // SetAvailability 86s or un-86s an item (waiter, chef, KDS) and pushes it to every open menu (W-34, C-11).
 func (s *Service) SetAvailability(ctx context.Context, outletID, id uuid.UUID, available bool) (Item, error) {
+	defer s.bump(outletID)
 	var out Item
 	err := s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetItemForUpdate(ctx, dbgen.GetItemForUpdateParams{OutletID: outletID, ID: id})
@@ -512,6 +580,7 @@ func touchItem(ctx context.Context, q *dbgen.Queries, outletID, itemID uuid.UUID
 }
 
 func (s *Service) CreateGroup(ctx context.Context, outletID, itemID uuid.UUID, in GroupInput) (ModifierGroup, error) {
+	defer s.bump(outletID)
 	var out ModifierGroup
 	err := s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		if _, err := q.GetItemForUpdate(ctx, dbgen.GetItemForUpdateParams{OutletID: outletID, ID: itemID}); err != nil {
@@ -531,6 +600,7 @@ func (s *Service) CreateGroup(ctx context.Context, outletID, itemID uuid.UUID, i
 }
 
 func (s *Service) UpdateGroup(ctx context.Context, outletID, id uuid.UUID, p GroupPatch) (ModifierGroup, error) {
+	defer s.bump(outletID)
 	var out ModifierGroup
 	err := s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetModifierGroup(ctx, dbgen.GetModifierGroupParams{OutletID: outletID, ID: id})
@@ -567,6 +637,7 @@ func (s *Service) UpdateGroup(ctx context.Context, outletID, id uuid.UUID, p Gro
 }
 
 func (s *Service) ArchiveGroup(ctx context.Context, outletID, id uuid.UUID) error {
+	defer s.bump(outletID)
 	return s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetModifierGroup(ctx, dbgen.GetModifierGroupParams{OutletID: outletID, ID: id})
 		if err != nil {
@@ -583,6 +654,7 @@ func (s *Service) ArchiveGroup(ctx context.Context, outletID, id uuid.UUID) erro
 }
 
 func (s *Service) CreateModifier(ctx context.Context, outletID, groupID uuid.UUID, in ModifierInput) (Modifier, error) {
+	defer s.bump(outletID)
 	var out Modifier
 	err := s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		g, err := q.GetModifierGroup(ctx, dbgen.GetModifierGroupParams{OutletID: outletID, ID: groupID})
@@ -603,6 +675,7 @@ func (s *Service) CreateModifier(ctx context.Context, outletID, groupID uuid.UUI
 }
 
 func (s *Service) UpdateModifier(ctx context.Context, outletID, id uuid.UUID, p ModifierPatch) (Modifier, error) {
+	defer s.bump(outletID)
 	var out Modifier
 	err := s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetModifier(ctx, dbgen.GetModifierParams{OutletID: outletID, ID: id})
@@ -644,6 +717,7 @@ func (s *Service) UpdateModifier(ctx context.Context, outletID, id uuid.UUID, p 
 }
 
 func (s *Service) ArchiveModifier(ctx context.Context, outletID, id uuid.UUID) error {
+	defer s.bump(outletID)
 	return s.db.Tx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetModifier(ctx, dbgen.GetModifierParams{OutletID: outletID, ID: id})
 		if err != nil {
@@ -661,4 +735,12 @@ func (s *Service) ArchiveModifier(ctx context.Context, outletID, id uuid.UUID) e
 		}
 		return touchItem(ctx, q, outletID, g.ItemID)
 	})
+}
+
+// bump invalidates this instance's cached menu after a write (whether or not it committed).
+func (s *Service) bump(outletID uuid.UUID) {
+	s.mu.Lock()
+	s.gen++
+	delete(s.cache, outletID)
+	s.mu.Unlock()
 }

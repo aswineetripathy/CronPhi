@@ -35,7 +35,13 @@ type Tailer struct {
 	hub     *Hub
 	lastSeq int64
 	wake    chan struct{}
+	hooks   []func(Event)
 }
+
+// OnEvent registers fn to run for every committed event (from any instance) before it is pushed to
+// clients, e.g. to invalidate caches so a client reloading on the event gets fresh data.
+// Register hooks before Run.
+func (t *Tailer) OnEvent(fn func(Event)) { t.hooks = append(t.hooks, fn) }
 
 func NewTailer(d *db.DB, hub *Hub) *Tailer {
 	return &Tailer{db: d, hub: hub, wake: make(chan struct{}, 1)}
@@ -84,7 +90,11 @@ func (t *Tailer) drain(ctx context.Context) error {
 			break
 		}
 		for _, r := range rows {
-			t.hub.Publish(fromRow(r))
+			ev := fromRow(r)
+			for _, h := range t.hooks {
+				h(ev)
+			}
+			t.hub.Publish(ev)
 			eventsDelivered.Inc()
 		}
 		first, last := rows[0].Seq, rows[len(rows)-1].Seq
