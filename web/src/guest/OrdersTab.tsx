@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { errorMessage } from "../api/client";
+import type { Order } from "../api/types";
 import { BillView, ErrorAlert, Modal, RoundCard, timeOf } from "../components/ui";
+import { ArrowIcon, CheckIcon, Zigzag } from "./icons";
 import { guest } from "./api";
 import { AllergyModal } from "./AllergyModal";
 import { useSession } from "./Session";
@@ -48,7 +50,7 @@ export function OrdersTab() {
       ) : data.rounds.length === 0 ? (
         <p className="muted">No orders yet.</p>
       ) : (
-        [...data.rounds].reverse().map((o) => <RoundCard key={o.id} order={o} />)
+        [...data.rounds].reverse().map((o) => <RoundCard key={o.id} order={o} header={<RoundTracker order={o} />} />)
       )}
     </main>
   );
@@ -70,9 +72,15 @@ export function BillTab() {
             Bill requested: your waiter will bring it. Anything more you order now waits for their approval.
           </div>
         ) : (
-          <button className="btn-primary btn-block" onClick={() => setAsking(true)}>
-            Request bill
-          </button>
+          <section className="g-feature" aria-labelledby="pay-h">
+            <Zigzag className="g-zig" />
+            <h2 id="pay-h">Ready to pay?</h2>
+            <p>Your waiter brings the bill to the table and takes the payment.</p>
+            <button onClick={() => setAsking(true)}>
+              Request bill
+              <ArrowIcon />
+            </button>
+          </section>
         ))}
       <ErrorAlert error={error} />
       {asking && (
@@ -127,5 +135,33 @@ export function BillTab() {
         />
       )}
     </main>
+  );
+}
+
+// The round's journey in the guest's words; each dish keeps its own status label below.
+const STEPS = [
+  ["sent", "Received"],
+  ["preparing", "Cooking"],
+  ["ready", "On its way"],
+  ["served", "At your table"],
+] as const;
+
+/** Where a round has got to: its least advanced dish that isn't cancelled (the reference's tracker). */
+function RoundTracker({ order }: { order: Order }) {
+  const live = order.items.filter((i) => i.status !== "voided");
+  if (live.length === 0) return null;
+  const at = Math.min(...live.map((i) => Math.max(0, STEPS.findIndex(([s]) => s === i.status))));
+  return (
+    <ol className="g-track" aria-label="Progress">
+      {STEPS.map(([key, label], i) => {
+        const state = i < at ? "done" : i === at ? (at === STEPS.length - 1 ? "done" : "now") : "";
+        return (
+          <li key={key} className={state} aria-current={i === at ? "step" : undefined}>
+            <span className="g-step">{state === "done" && <CheckIcon />}</span>
+            {label}
+          </li>
+        );
+      })}
+    </ol>
   );
 }

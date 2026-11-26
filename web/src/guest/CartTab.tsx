@@ -144,22 +144,27 @@ export function CartTab() {
     return (
       <main className="page stack">
         <h1>Your cart</h1>
-        <p className="muted">Your cart is empty. Add dishes from the menu.</p>
+        <div className="card">
+          <p className="muted" style={{ margin: 0 }}>
+            Your cart is empty. Add dishes from the menu.
+          </p>
+        </div>
       </main>
     );
   }
   return (
     <main className="page stack">
       <h1>Your cart</h1>
+      <div className="g-tray">
       {cart.entries.map((e) => {
         const line = priced.get(cart.entries.indexOf(e));
         const prob = problems.get(e.uid);
         const item = findItem(e.menu_item_id);
         return (
-          <div key={e.uid} className={"card stack" + (prob ? " line-problem" : "")}>
-            <div className="spread">
-              <strong>{e.name}</strong>
-              <span>{line ? formatMoney(line.line_total) : "—"}</span>
+          <div key={e.uid} className={"card g-line" + (prob ? " line-problem" : "")}>
+            <div className="g-line-head">
+              <span className="g-line-name">{e.name}</span>
+              <span className="g-line-price">{line ? formatMoney(line.line_total) : "—"}</span>
             </div>
             {e.modifier_names.length > 0 && <div className="small muted">{e.modifier_names.join(", ")}</div>}
             {e.note && <div className="small">Note: “{e.note}”</div>}
@@ -188,6 +193,7 @@ export function CartTab() {
           </div>
         );
       })}
+      </div>
 
       {offered.length > 0 && (
         <div className="card">

@@ -310,7 +310,7 @@ LEFT JOIN bills b ON b.session_id = ts.id
 WHERE ts.outlet_id = $1 AND ts.status = 'closed' AND ts.merged_into IS NULL
   AND ts.closed_at >= $2::timestamptz AND ts.closed_at < $3::timestamptz
 GROUP BY t.id, t.number
-ORDER BY t.number
+ORDER BY lower(substring(t.number from '^[^0-9]*')), substring(t.number from '[0-9]+')::numeric NULLS FIRST, t.number
 `
 
 type ReportTableTurnsParams struct {

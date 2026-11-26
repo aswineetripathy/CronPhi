@@ -46,6 +46,7 @@ export const guest = {
   seatRequest: (id: string) => guestApi.get<SeatRequest>(`/api/v1/guest/seat-requests/${enc(id)}`),
   join: (sessionId: string) => guestApi.post<{ session: SessionView; verified: boolean }>(`/api/v1/guest/sessions/${enc(sessionId)}/join`),
   session: (id: string) => guestApi.get<GuestSession>(`/api/v1/guest/sessions/${enc(id)}`),
+  outlet: () => guestApi.get<{ name: string }>("/api/v1/outlet"),
   setAllergies: (id: string, allergies: string) => guestApi.put<SessionView>(`/api/v1/guest/sessions/${enc(id)}/allergies`, { allergies }),
   menu: () => guestApi.get<Menu>("/api/v1/menu"),
   quote: (id: string, items: CartLineInput[]) => guestApi.post<Quote>(`/api/v1/guest/sessions/${enc(id)}/orders/quote`, { items }),

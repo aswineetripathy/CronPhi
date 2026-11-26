@@ -373,3 +373,113 @@ func TestTwoKitchenScreensStayInSync(t *testing.T) {
 		t.Fatalf("boards differ:\n%v\n%v", ta, tb)
 	}
 }
+
+func TestTablesInNaturalOrder(t *testing.T) {
+	f := newFixture(t)
+	area := f.tables["T1"]["area_id"]
+	for _, n := range []string{"T10", "T2a", "Bar", "t11", "T9"} {
+		f.admin.must(201, "POST", "/api/v1/admin/tables", map[string]any{"number": n, "area_id": area, "capacity": 2})
+	}
+	var got []string
+	for _, tt := range f.waiter.must(200, "GET", "/api/v1/staff/floor", nil)["areas"].([]any)[0].(map[string]any)["tables"].([]any) {
+		got = append(got, tt.(map[string]any)["number"].(string))
+	}
+	if want := "[Bar T1 T2 T2a T3 T4 T5 T9 T10 t11]"; fmt.Sprint(got) != want {
+		t.Fatalf("floor order %v, want %s", got, want)
+	}
+	var picker []string
+	for _, tt := range f.guest().must(200, "GET", "/api/v1/guest/tables", nil)["areas"].([]any)[0].(map[string]any)["tables"].([]any) {
+		picker = append(picker, tt.(map[string]any)["number"].(string))
+	}
+	if fmt.Sprint(picker) != fmt.Sprint(got) {
+		t.Fatalf("guest picker order %v", picker)
+	}
+}
+
+func TestKitchenDropsClosedTables(t *testing.T) {
+	f := newFixture(t)
+	w := f.waiter
+	kds := f.e.client("Device " + f.admin.must(201, "POST", "/api/v1/admin/devices", map[string]any{"kind": "kds", "name": "K"})["device_token"].(string))
+	ws := f.e.ws(kds.authz, "", false)
+	ws.next("ready")
+	board := func(view string) []any {
+		return kds.must(200, "GET", "/api/v1/kds/tickets"+view, nil)["tickets"].([]any)
+	}
+	// T1: one round done (in the Done column), one still new; T2 stays open throughout.
+	g1 := f.guest()
+	s1, p1 := f.seat(t, g1, "T1", 2)
+	o1 := g1.must(201, "POST", "/api/v1/guest/sessions/"+s1+"/orders", map[string]any{"items": []any{f.colaLine(1)}, "pin": p1}, "Idempotency-Key", "k1")
+	kds.must(204, "POST", "/api/v1/kds/order-items/status", map[string]any{"item_ids": itemIDs(o1["order"].(map[string]any)), "status": "preparing"})
+	kds.must(204, "POST", "/api/v1/kds/order-items/status", map[string]any{"item_ids": itemIDs(o1["order"].(map[string]any)), "status": "ready"})
+	o2 := g1.must(201, "POST", "/api/v1/guest/sessions/"+s1+"/orders", map[string]any{"items": []any{f.colaLine(1)}}, "Idempotency-Key", "k2")
+	g2 := f.guest()
+	s2, p2 := f.seat(t, g2, "T2", 2)
+	g2.must(201, "POST", "/api/v1/guest/sessions/"+s2+"/orders", map[string]any{"items": []any{f.colaLine(1)}, "pin": p2}, "Idempotency-Key", "k3")
+	cols := map[string]string{}
+	for _, tk := range board("") {
+		m := tk.(map[string]any)
+		cols[fmt.Sprintf("%s/%v", m["table_number"], m["round_no"])] = m["column"].(string)
+	}
+	if fmt.Sprint(cols) != "map[T1/1:done T1/2:new T2/1:new]" {
+		t.Fatalf("before closing %v", cols)
+	}
+	if len(board("?view=recall")) != 1 {
+		t.Fatal("the done ticket should be recallable while the table is open")
+	}
+
+	// T1 pays and closes: every T1 ticket leaves the kitchen screen at once, live.
+	w.must(201, "POST", "/api/v1/staff/sessions/"+s1+"/payments", map[string]any{"method": "cash", "amount": num(billOf(t, w, s1)["balance"])})
+	w.must(200, "POST", "/api/v1/staff/sessions/"+s1+"/close", nil)
+	if ev := ws.next("session.closed"); data(ev)["session_id"] != s1 {
+		t.Fatalf("the kitchen should hear about the close: %v", ev)
+	}
+	left := board("")
+	if len(left) != 1 || left[0].(map[string]any)["table_number"] != "T2" {
+		t.Fatalf("after closing T1 the board should show only T2: %v", left)
+	}
+	if r := board("?view=recall"); len(r) != 0 {
+		t.Fatalf("a closed table's tickets can't be recalled: %v", r)
+	}
+	// A kitchen screen that hadn't refreshed can't act on them either.
+	if r := kds.do("POST", "/api/v1/kds/order-items/status", map[string]any{"item_ids": itemIDs(o2["order"].(map[string]any)), "status": "preparing"}); r.Status != 409 || r.errCode(t) != "session_closed" {
+		t.Fatalf("start on a closed table: %d %s", r.Status, r.Body)
+	}
+}
+
+func TestWalkInCannotSkipAWaitingGuest(t *testing.T) {
+	f := newFixture(t)
+	w := f.waiter
+	state := func(table string, body map[string]any) resp {
+		fl := w.must(200, "GET", "/api/v1/staff/floor", nil)
+		for _, a := range fl["areas"].([]any) {
+			for _, tt := range a.(map[string]any)["tables"].([]any) {
+				if tile := tt.(map[string]any); tile["number"] == table {
+					body["version"] = tile["version"]
+				}
+			}
+		}
+		return w.do("PATCH", "/api/v1/staff/tables/"+f.tables[table]["id"].(string)+"/state", body)
+	}
+	// A guest at T1 asks for the table from their phone.
+	g := f.guest()
+	req := g.must(201, "POST", "/api/v1/guest/seat-requests", map[string]any{"qr_code": f.tables["T1"]["qr_code"], "party_size": 2})
+	// Seating a walk-in there instead is refused: it would strand the guest on the waiting screen.
+	if r := state("T1", map[string]any{"state": "booked", "party_size": 2}); r.Status != 409 || r.errCode(t) != "seat_request_pending" ||
+		!strings.Contains(string(r.Body), "T1") {
+		t.Fatalf("walk-in over a waiting guest: %d %s", r.Status, r.Body)
+	}
+	// Confirming the guest's own request still works, and their phone is in the session.
+	res := w.must(200, "POST", "/api/v1/staff/seat-requests/"+req["id"].(string)+"/confirm", map[string]any{})
+	sid := res["session"].(map[string]any)["id"].(string)
+	if s := g.must(200, "GET", "/api/v1/guest/seat-requests/"+req["id"].(string), nil); s["status"] != "confirmed" || s["session_id"] != sid {
+		t.Fatalf("guest's request %v", s)
+	}
+	g.must(200, "GET", "/api/v1/guest/sessions/"+sid, nil)
+	// At T2 the waiter rejects the request first; then a walk-in can be seated.
+	g2 := f.guest()
+	req2 := g2.must(201, "POST", "/api/v1/guest/seat-requests", map[string]any{"qr_code": f.tables["T2"]["qr_code"], "party_size": 4})
+	w.must(200, "POST", "/api/v1/staff/seat-requests/"+req2["id"].(string)+"/reject", map[string]any{"reason": "Table is being cleaned"})
+	if r := state("T2", map[string]any{"state": "booked", "party_size": 3}); r.Status != 200 {
+		t.Fatalf("walk-in after rejecting: %d %s", r.Status, r.Body)
+	}
+}

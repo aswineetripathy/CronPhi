@@ -137,3 +137,31 @@ test("a second phone joins the table and must enter the PIN", async ({ browser }
   await expect(page.getByText("The table’s orders appear here once you’ve entered the table PIN.")).toBeVisible();
   await ctx.close();
 });
+
+test("tapping a table whose guest is waiting offers their request, and confirming it opens their menu", async ({ browser }) => {
+  const s = seed();
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+  const guest = await phone.newPage();
+  await guest.goto(`/t/${s.qrT11}`);
+  await guest.getByRole("button", { name: "Request table" }).click();
+  await expect(guest.getByRole("heading", { name: "Waiting for staff to confirm your table" })).toBeVisible();
+
+  const tablet = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+  const w = await tablet.newPage();
+  await w.goto("/waiter");
+  await w.getByLabel("Phone").fill("+919800000010"); // the manager: keeps the waiter account under its login limit
+  await w.getByLabel("6-digit staff PIN").fill(s.managerPin);
+  await w.getByRole("button", { name: "Sign in" }).click();
+  // The waiter taps the table tile rather than the Needs-action entry.
+  await w.locator(".grid-tables .tile", { hasText: "T11" }).click();
+  const dialog = w.getByRole("dialog", { name: "Table T11 · Empty" });
+  await expect(dialog.getByRole("region", { name: "Seat request from a phone at T11" })).toContainText("2 people");
+  await expect(dialog.getByRole("button", { name: /Seat .* and open the table/ })).toHaveCount(0); // no walk-in while a guest waits
+  await dialog.getByRole("button", { name: "Confirm their request" }).click();
+  await expect(w.getByRole("dialog", { name: "Table T11 seated" })).toBeVisible();
+  // The guest's phone leaves the waiting screen for the menu.
+  await expect(guest).toHaveURL(/\/s\/[0-9a-f-]+$/);
+  await expect(guest.getByRole("button", { name: /Masala Dosa/ })).toBeVisible();
+  await phone.close();
+  await tablet.close();
+});
