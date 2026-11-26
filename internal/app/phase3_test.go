@@ -249,3 +249,40 @@ func TestTrainingMode(t *testing.T) {
 		t.Fatal("login lookup should point at the new training outlet")
 	}
 }
+
+// The cached guest menu never hides a change: immediately on the instance that made it, and on
+// other instances as soon as the event arrives (before the event reaches any client).
+func TestMenuCacheInvalidation(t *testing.T) {
+	f := newFixture(t)
+	e := f.e
+	b := e.newInstance()
+	guest := f.guest()
+	onB := guest.on(b.srv.URL)
+	available := func(c *client) bool {
+		m := c.must(200, "GET", "/api/v1/menu", nil)
+		for _, cat := range m["categories"].([]any) {
+			for _, it := range cat.(map[string]any)["items"].([]any) {
+				if it.(map[string]any)["id"] == f.cola["id"] {
+					return it.(map[string]any)["available"].(bool)
+				}
+			}
+		}
+		t.Fatal("cola missing from the menu")
+		return false
+	}
+	// Warm both caches.
+	if !available(guest) || !available(onB) {
+		t.Fatal("cola should start available")
+	}
+	// The guest on B watches live events and reloads the menu when one arrives, like the app does.
+	bWS := e.wsTo(b.srv.URL, guest.authz, "", false)
+	bWS.next("ready")
+	f.waiter.must(200, "PATCH", "/api/v1/staff/menu-items/"+f.cola["id"].(string)+"/availability", map[string]any{"available": false})
+	if available(guest) {
+		t.Fatal("same instance served a stale menu right after the write")
+	}
+	bWS.next("menu_item.availability_changed")
+	if available(onB) {
+		t.Fatal("another instance served a stale menu after the event reached its client")
+	}
+}

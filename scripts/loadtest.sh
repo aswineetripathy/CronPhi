@@ -19,12 +19,17 @@ export APP_ENV=dev DATABASE_URL="$LOAD_DATABASE_URL" JWT_SECRET="$(key)" ENCRYPT
 password="load-test-password-1"
 secret=$(BOOTSTRAP_ADMIN_PASSWORD="$password" "$work/server" bootstrap -outlet "Load test" -admin-name Owner -admin-email owner@load.test \
   | sed -n 's/^  secret: //p')
-"$work/server" serve >"$work/server.log" 2>&1 &
+# SERVER_CPUS pins the server to given cores (e.g. "0-3") to measure it on a fixed budget.
+if [[ -n "${SERVER_CPUS:-}" ]]; then
+  taskset -c "$SERVER_CPUS" "$work/server" serve >"$work/server.log" 2>&1 &
+else
+  "$work/server" serve >"$work/server.log" 2>&1 &
+fi
 server_pid=$!
 for _ in $(seq 100); do curl -fs http://127.0.0.1:18282/readyz >/dev/null && break; sleep 0.1; done
 
 status=0
-"$work/loadtest" -base http://127.0.0.1:18282 -admin-email owner@load.test -admin-password "$password" -totp-secret "$secret" "$@" || status=$?
+${LOADGEN_CPUS:+taskset -c "$LOADGEN_CPUS"} "$work/loadtest" -base http://127.0.0.1:18282 -admin-email owner@load.test -admin-password "$password" -totp-secret "$secret" "$@" || status=$?
 echo
 echo "server errors logged: $(grep -c '"level":"ERROR"' "$work/server.log" || true)"
 grep '"level":"ERROR"' "$work/server.log" | head -5 || true
