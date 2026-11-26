@@ -35,7 +35,7 @@ func TestHandler(t *testing.T) {
 	if r := get("/sw.js"); r.Code != 200 || r.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatalf("sw: %d %v", r.Code, r.Header())
 	}
-	for _, p := range []string{"/", "/t/AbCdEfGh", "/waiter/sessions/x", "/s/123/cart"} {
+	for _, p := range []string{"/", "/t/AbCdEfGh", "/waiter/sessions/x", "/s/123/cart", "/admin/menu"} {
 		r := get(p)
 		if r.Code != 200 || !strings.Contains(r.Body.String(), "<title>app</title>") || r.Header().Get("Content-Security-Policy") == "" {
 			t.Fatalf("%s: %d %q", p, r.Code, r.Body.String())
