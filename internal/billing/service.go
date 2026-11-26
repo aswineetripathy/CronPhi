@@ -48,25 +48,27 @@ type PaymentView struct {
 
 // Doc is the bill as printed and as frozen into bills.snapshot when the session closes.
 type Doc struct {
-	Number        string        `json:"number,omitempty"` // "2026-27/000123"; empty while the bill is running
-	BillNo        int64         `json:"bill_no,omitempty"`
-	FinancialYear string        `json:"financial_year,omitempty"`
-	Final         bool          `json:"final"`
-	OutletName    string        `json:"outlet_name"`
-	GSTIN         string        `json:"gstin"`
-	Address       string        `json:"address"`
-	Currency      string        `json:"currency"`
-	Timezone      string        `json:"timezone"`
-	SessionID     uuid.UUID     `json:"session_id"`
-	Table         string        `json:"table"`
-	PartySize     int32         `json:"party_size"`
-	OpenedAt      time.Time     `json:"opened_at"`
-	ClosedAt      *time.Time    `json:"closed_at,omitempty"`
-	Bill          calc.Bill     `json:"bill"`
-	Payments      []PaymentView `json:"payments"`
-	Unpaid        bool          `json:"unpaid"`
-	CloseReason   string        `json:"close_reason,omitempty"`
-	ClosedBy      *uuid.UUID    `json:"closed_by,omitempty"`
+	Number        string `json:"number,omitempty"` // "2026-27/000123"; empty while the bill is running
+	BillNo        int64  `json:"bill_no,omitempty"`
+	FinancialYear string `json:"financial_year,omitempty"`
+	Final         bool   `json:"final"`
+	// Training bills come from the training outlet: practice only, never a real bill.
+	Training    bool          `json:"training,omitempty"`
+	OutletName  string        `json:"outlet_name"`
+	GSTIN       string        `json:"gstin"`
+	Address     string        `json:"address"`
+	Currency    string        `json:"currency"`
+	Timezone    string        `json:"timezone"`
+	SessionID   uuid.UUID     `json:"session_id"`
+	Table       string        `json:"table"`
+	PartySize   int32         `json:"party_size"`
+	OpenedAt    time.Time     `json:"opened_at"`
+	ClosedAt    *time.Time    `json:"closed_at,omitempty"`
+	Bill        calc.Bill     `json:"bill"`
+	Payments    []PaymentView `json:"payments"`
+	Unpaid      bool          `json:"unpaid"`
+	CloseReason string        `json:"close_reason,omitempty"`
+	ClosedBy    *uuid.UUID    `json:"closed_by,omitempty"`
 	// Allergies are kept on the bill for 90 days for incident investigation, then purged (10.2).
 	// Never shown to guests after closing.
 	Allergies string `json:"allergies,omitempty"`
@@ -105,6 +107,7 @@ func (s *Service) runningDoc(ctx context.Context, q *dbgen.Queries, outletID, se
 	d := Doc{
 		OutletName: o.Name, GSTIN: o.Gstin, Address: st.Address, Currency: o.Currency, Timezone: o.Timezone,
 		SessionID: sess.ID, PartySize: sess.PartySize, OpenedAt: sess.CreatedAt, Bill: b, Payments: []PaymentView{},
+		Training:  o.Kind == "training",
 		Allergies: floor.AllergyText(sess.Allergies),
 	}
 	if t, err := q.GetTable(ctx, dbgen.GetTableParams{OutletID: outletID, ID: sess.TableID}); err == nil {

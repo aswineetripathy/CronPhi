@@ -12,10 +12,36 @@ import (
 	"github.com/google/uuid"
 )
 
+const archiveTrainingOutlets = `-- name: ArchiveTrainingOutlets :many
+UPDATE outlets SET archived_at = now()
+WHERE parent_id = $1 AND kind = 'training' AND archived_at IS NULL
+RETURNING id
+`
+
+func (q *Queries) ArchiveTrainingOutlets(ctx context.Context, parentID *uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, archiveTrainingOutlets, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createOutlet = `-- name: CreateOutlet :one
 INSERT INTO outlets (name, gstin, currency, timezone, domain, settings)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, name, gstin, currency, timezone, domain, settings, created_at, updated_at
+RETURNING id, name, gstin, currency, timezone, domain, settings, created_at, updated_at, kind, parent_id, archived_at
 `
 
 type CreateOutletParams struct {
@@ -47,12 +73,90 @@ func (q *Queries) CreateOutlet(ctx context.Context, arg CreateOutletParams) (Out
 		&i.Settings,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.ParentID,
+		&i.ArchivedAt,
+	)
+	return i, err
+}
+
+const createTrainingOutlet = `-- name: CreateTrainingOutlet :one
+INSERT INTO outlets (name, gstin, currency, timezone, settings, kind, parent_id)
+VALUES ($1, '', $2, $3, $4, 'training', $5)
+RETURNING id, name, gstin, currency, timezone, domain, settings, created_at, updated_at, kind, parent_id, archived_at
+`
+
+type CreateTrainingOutletParams struct {
+	Name     string
+	Currency string
+	Timezone string
+	Settings json.RawMessage
+	ParentID *uuid.UUID
+}
+
+func (q *Queries) CreateTrainingOutlet(ctx context.Context, arg CreateTrainingOutletParams) (Outlet, error) {
+	row := q.db.QueryRow(ctx, createTrainingOutlet,
+		arg.Name,
+		arg.Currency,
+		arg.Timezone,
+		arg.Settings,
+		arg.ParentID,
+	)
+	var i Outlet
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Gstin,
+		&i.Currency,
+		&i.Timezone,
+		&i.Domain,
+		&i.Settings,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Kind,
+		&i.ParentID,
+		&i.ArchivedAt,
+	)
+	return i, err
+}
+
+const deactivateOutletStaff = `-- name: DeactivateOutletStaff :exec
+UPDATE staff_users SET active = false WHERE outlet_id = $1
+`
+
+func (q *Queries) DeactivateOutletStaff(ctx context.Context, outletID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deactivateOutletStaff, outletID)
+	return err
+}
+
+const getActiveTrainingOutlet = `-- name: GetActiveTrainingOutlet :one
+
+SELECT id, name, gstin, currency, timezone, domain, settings, created_at, updated_at, kind, parent_id, archived_at FROM outlets WHERE parent_id = $1 AND kind = 'training' AND archived_at IS NULL
+`
+
+// ------------------------------------------------------------ training mode
+func (q *Queries) GetActiveTrainingOutlet(ctx context.Context, parentID *uuid.UUID) (Outlet, error) {
+	row := q.db.QueryRow(ctx, getActiveTrainingOutlet, parentID)
+	var i Outlet
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Gstin,
+		&i.Currency,
+		&i.Timezone,
+		&i.Domain,
+		&i.Settings,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Kind,
+		&i.ParentID,
+		&i.ArchivedAt,
 	)
 	return i, err
 }
 
 const getOutlet = `-- name: GetOutlet :one
-SELECT id, name, gstin, currency, timezone, domain, settings, created_at, updated_at FROM outlets WHERE id = $1
+SELECT id, name, gstin, currency, timezone, domain, settings, created_at, updated_at, kind, parent_id, archived_at FROM outlets WHERE id = $1
 `
 
 func (q *Queries) GetOutlet(ctx context.Context, id uuid.UUID) (Outlet, error) {
@@ -68,12 +172,15 @@ func (q *Queries) GetOutlet(ctx context.Context, id uuid.UUID) (Outlet, error) {
 		&i.Settings,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.ParentID,
+		&i.ArchivedAt,
 	)
 	return i, err
 }
 
 const getOutletByDomain = `-- name: GetOutletByDomain :one
-SELECT id, name, gstin, currency, timezone, domain, settings, created_at, updated_at FROM outlets WHERE domain = $1
+SELECT id, name, gstin, currency, timezone, domain, settings, created_at, updated_at, kind, parent_id, archived_at FROM outlets WHERE domain = $1 AND kind = 'live' AND archived_at IS NULL
 `
 
 func (q *Queries) GetOutletByDomain(ctx context.Context, domain *string) (Outlet, error) {
@@ -89,12 +196,15 @@ func (q *Queries) GetOutletByDomain(ctx context.Context, domain *string) (Outlet
 		&i.Settings,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.ParentID,
+		&i.ArchivedAt,
 	)
 	return i, err
 }
 
 const getOutletForUpdate = `-- name: GetOutletForUpdate :one
-SELECT id, name, gstin, currency, timezone, domain, settings, created_at, updated_at FROM outlets WHERE id = $1 FOR UPDATE
+SELECT id, name, gstin, currency, timezone, domain, settings, created_at, updated_at, kind, parent_id, archived_at FROM outlets WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetOutletForUpdate(ctx context.Context, id uuid.UUID) (Outlet, error) {
@@ -110,14 +220,18 @@ func (q *Queries) GetOutletForUpdate(ctx context.Context, id uuid.UUID) (Outlet,
 		&i.Settings,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.ParentID,
+		&i.ArchivedAt,
 	)
 	return i, err
 }
 
 const listOutletsLimit = `-- name: ListOutletsLimit :many
-SELECT id, name, gstin, currency, timezone, domain, settings, created_at, updated_at FROM outlets ORDER BY created_at LIMIT $1
+SELECT id, name, gstin, currency, timezone, domain, settings, created_at, updated_at, kind, parent_id, archived_at FROM outlets WHERE kind = 'live' AND archived_at IS NULL ORDER BY created_at LIMIT $1
 `
 
+// Live outlets only: a training outlet must never be picked as "the only outlet".
 func (q *Queries) ListOutletsLimit(ctx context.Context, limit int32) ([]Outlet, error) {
 	rows, err := q.db.Query(ctx, listOutletsLimit, limit)
 	if err != nil {
@@ -137,6 +251,9 @@ func (q *Queries) ListOutletsLimit(ctx context.Context, limit int32) ([]Outlet, 
 			&i.Settings,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Kind,
+			&i.ParentID,
+			&i.ArchivedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -148,11 +265,29 @@ func (q *Queries) ListOutletsLimit(ctx context.Context, limit int32) ([]Outlet, 
 	return items, nil
 }
 
+const revokeOutletDevices = `-- name: RevokeOutletDevices :exec
+UPDATE devices SET revoked_at = now() WHERE outlet_id = $1 AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokeOutletDevices(ctx context.Context, outletID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, revokeOutletDevices, outletID)
+	return err
+}
+
+const revokeOutletRefreshTokens = `-- name: RevokeOutletRefreshTokens :exec
+UPDATE staff_refresh_tokens SET revoked_at = now() WHERE outlet_id = $1 AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokeOutletRefreshTokens(ctx context.Context, outletID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, revokeOutletRefreshTokens, outletID)
+	return err
+}
+
 const updateOutlet = `-- name: UpdateOutlet :one
 UPDATE outlets
 SET name = $2, gstin = $3, currency = $4, timezone = $5, domain = $6, settings = $7
 WHERE id = $1
-RETURNING id, name, gstin, currency, timezone, domain, settings, created_at, updated_at
+RETURNING id, name, gstin, currency, timezone, domain, settings, created_at, updated_at, kind, parent_id, archived_at
 `
 
 type UpdateOutletParams struct {
@@ -186,6 +321,9 @@ func (q *Queries) UpdateOutlet(ctx context.Context, arg UpdateOutletParams) (Out
 		&i.Settings,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.ParentID,
+		&i.ArchivedAt,
 	)
 	return i, err
 }

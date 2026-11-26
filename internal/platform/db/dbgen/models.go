@@ -263,15 +263,18 @@ type OutboxEvent struct {
 }
 
 type Outlet struct {
-	ID        uuid.UUID
-	Name      string
-	Gstin     string
-	Currency  string
-	Timezone  string
-	Domain    *string
-	Settings  json.RawMessage
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID         uuid.UUID
+	Name       string
+	Gstin      string
+	Currency   string
+	Timezone   string
+	Domain     *string
+	Settings   json.RawMessage
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	Kind       string
+	ParentID   *uuid.UUID
+	ArchivedAt *time.Time
 }
 
 type Payment struct {

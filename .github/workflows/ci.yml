@@ -100,6 +100,31 @@ jobs:
             web/test-results
             web/e2e/.state/server.log
 
+  loadtest:
+    runs-on: ubuntu-latest
+    needs: [test]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cronphi
+          POSTGRES_PASSWORD: cronphi
+          POSTGRES_DB: cronphi_load
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cronphi"
+          --health-interval 2s
+          --health-retries 30
+    env:
+      LOAD_DATABASE_URL: postgres://cronphi:cronphi@localhost:5432/cronphi_load?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: PRD 10.1 load test (100 tables, 600 phones, 20 waiters, 6 KDS; 60 s of service)
+        run: ./scripts/loadtest.sh -duration 60s
+
   docker:
     runs-on: ubuntu-latest
     needs: [test, web]
