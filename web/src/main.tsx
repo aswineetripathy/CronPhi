@@ -11,6 +11,7 @@ import "./styles.css";
 // The waiter app is a separate chunk: guests never download it.
 const WaiterApp = lazy(() => import("./waiter/WaiterApp"));
 const KdsApp = lazy(() => import("./kds/KdsApp"));
+const AdminApp = lazy(() => import("./admin/AdminApp"));
 
 function NotFound() {
   return (
@@ -48,6 +49,14 @@ createRoot(document.getElementById("root")!).render(
           element={
             <Suspense fallback={<main className="page"><p aria-busy="true">Loading…</p></main>}>
               <KdsApp />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/admin/*"
+          element={
+            <Suspense fallback={<main className="page"><p aria-busy="true">Loading…</p></main>}>
+              <AdminApp />
             </Suspense>
           }
         />
