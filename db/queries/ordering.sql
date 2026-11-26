@@ -92,7 +92,7 @@ SELECT EXISTS (SELECT 1 FROM orders WHERE session_id = $1 AND placed_by_device =
 SELECT id, name FROM tax_classes WHERE outlet_id = $1;
 
 -- name: ListSessionDiscounts :many
-SELECT * FROM discounts WHERE session_id = $1 ORDER BY created_at;
+SELECT * FROM discounts WHERE session_id = $1 AND removed_at IS NULL ORDER BY created_at, id;
 
 -- name: SumSessionPayments :one
 SELECT COALESCE(sum(amount), 0)::bigint FROM payments WHERE session_id = $1;

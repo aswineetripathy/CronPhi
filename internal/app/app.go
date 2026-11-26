@@ -21,6 +21,7 @@ import (
 	"github.com/aswineetripathy/cronphi/internal/platform/httpx"
 	"github.com/aswineetripathy/cronphi/internal/platform/idempotency"
 	"github.com/aswineetripathy/cronphi/internal/platform/web"
+	"github.com/aswineetripathy/cronphi/internal/reports"
 	"github.com/aswineetripathy/cronphi/internal/training"
 )
 
@@ -94,6 +95,7 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	kitchen.NewHandlers(a.Kitchen, a.Orders).Register(mux)
 	billing.NewHandlers(a.Billing).Register(mux)
 	training.NewHandlers(training.NewService(d, a.Floor)).Register(mux)
+	reports.NewHandlers(reports.NewService(d)).Register(mux)
 
 	a.Handler = httpx.Chain(httpx.Routed(mux),
 		httpx.RequestMeta(cfg.TrustProxy),

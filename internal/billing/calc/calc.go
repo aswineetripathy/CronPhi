@@ -29,10 +29,11 @@ type Line struct {
 }
 
 type Discount struct {
-	Kind   string `json:"kind"`  // "amount" (minor units) or "percent" (basis points)
-	Value  int64  `json:"value"` // see Kind
-	Reason string `json:"reason"`
-	Amount int64  `json:"amount"` // resolved amount, filled by Compute
+	ID     uuid.UUID `json:"id"`
+	Kind   string    `json:"kind"`  // "amount" (minor units) or "percent" (basis points)
+	Value  int64     `json:"value"` // see Kind
+	Reason string    `json:"reason"`
+	Amount int64     `json:"amount"` // resolved amount, filled by Compute
 }
 
 type TaxLine struct {

@@ -269,6 +269,99 @@ func (h *Handlers) RegisterFloor(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/staff/sessions/{id}/devices/{device_id}/unlock", identity.Guard(floorStaff, h.unlockDevice))
 	mux.Handle("POST /api/v1/staff/sessions/{id}/devices/{device_id}/remove", identity.Guard(floorStaff, h.removeDevice))
 	mux.Handle("PUT /api/v1/staff/sessions/{id}/allergies", identity.Guard(floorStaff, h.setAllergies))
+
+	// Phase 5 (P1): move / merge tables (W-35), call waiter / request bill (C-42).
+	mux.Handle("POST /api/v1/staff/sessions/{id}/move", identity.Guard(floorStaff, h.moveSession))
+	mux.Handle("POST /api/v1/staff/sessions/{id}/merge", identity.Guard(floorStaff, h.mergeSessions))
+	mux.Handle("POST /api/v1/staff/sessions/{id}/bill-requested", identity.Guard(floorStaff, h.billRequested))
+	mux.Handle("POST /api/v1/staff/service-requests/{id}/resolve", identity.Guard(floorStaff, h.resolveServiceRequest))
+	mux.Handle("POST /api/v1/guest/sessions/{id}/service-requests", identity.Guard(guest, h.requestService))
+}
+
+func (h *Handlers) moveSession(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in MoveSessionInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	out, err := h.svc.MoveSession(r.Context(), outletID(r), id, in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) mergeSessions(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in MergeInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	out, err := h.svc.MergeSessions(r.Context(), outletID(r), id, in)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) billRequested(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in BillRequestInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	out, err := h.svc.SetBillRequested(r.Context(), outletID(r), id, *in.Requested)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (h *Handlers) resolveServiceRequest(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	out, err := h.svc.ResolveServiceRequest(r.Context(), outletID(r), id)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// requestService: 201 for a new request, 200 when a tap within 60 s was merged into the open one.
+func (h *Handlers) requestService(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in ServiceRequestInput
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	out, merged, err := h.svc.RequestService(r.Context(), outletID(r), id, deviceID(r), in)
+	if err != nil {
+		return err
+	}
+	status := http.StatusCreated
+	if merged {
+		status = http.StatusOK
+	}
+	httpx.WriteJSON(w, status, map[string]any{"request": out, "merged": merged})
+	return nil
 }
 
 func deviceID(r *http.Request) uuid.UUID { return identity.FromContext(r.Context()).DeviceID }

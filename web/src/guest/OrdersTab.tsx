@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
-import { BillView, RoundCard } from "../components/ui";
+import { errorMessage } from "../api/client";
+import { BillView, ErrorAlert, Modal, RoundCard } from "../components/ui";
 import { guest } from "./api";
 import { AllergyModal } from "./AllergyModal";
 import { useSession } from "./Session";
@@ -36,9 +37,48 @@ export function OrdersTab() {
 export function BillTab() {
   const { data, sessionId, reload } = useSession();
   const [editing, setEditing] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const billAsked = data.session.status === "bill_requested" || data.open_requests.includes("bill");
   return (
     <main className="page stack">
       <h1>Bill</h1>
+      {data.verified &&
+        (billAsked ? (
+          <div className="alert alert-ok" role="status">
+            Bill requested: your waiter will bring it. Ask them if you’d like to order more.
+          </div>
+        ) : (
+          <button className="btn-primary btn-block" onClick={() => setAsking(true)}>
+            Request bill
+          </button>
+        ))}
+      <ErrorAlert error={error} />
+      {asking && (
+        <Modal title="Ask for the bill?" onClose={() => setAsking(false)}>
+          <p>Your waiter will bring the bill. You won’t be able to order more from your phone unless they reopen ordering.</p>
+          <div className="row">
+            <button onClick={() => setAsking(false)}>Not yet</button>
+            <button
+              className="btn-primary grow"
+              onClick={() => {
+                guest
+                  .serviceRequest(sessionId, "bill")
+                  .then(() => {
+                    setAsking(false);
+                    reload();
+                  })
+                  .catch((e) => {
+                    setAsking(false);
+                    setError(errorMessage(e));
+                  });
+              }}
+            >
+              Request bill
+            </button>
+          </div>
+        </Modal>
+      )}
       <div className="card spread">
         <div>
           <strong>Allergies</strong>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, NetworkError, errorMessage } from "../api/client";
-import type { BillDoc, LineProblem, Manager, Menu, MenuItem, Order, PaymentMethod, StaffSession } from "../api/types";
+import type { BillDoc, LineProblem, Menu, MenuItem, Order, PaymentMethod, StaffSession } from "../api/types";
 import { ItemChooser } from "../components/ItemChooser";
 import { BillView, ErrorAlert, Modal, RoundCard, since, timeOf, useNow } from "../components/ui";
 import { addEntry, emptyCart, problemsByUid, removeEntry, submissionKey, toInput, type Cart } from "../lib/cart";
@@ -11,6 +11,8 @@ import { parseRupees, toRupeeInput } from "../lib/rupees";
 import { useDebounced } from "../live/useLive";
 import { waiterApi, type Approval } from "./api";
 import { useAuth } from "./auth";
+import { ManagerApproval } from "./ManagerApproval";
+import { DiscountDialog, MoveOrMergeDialog, RemoveDiscountDialog, SplitDialog, type SplitPlan } from "./TableTools";
 import { useStaffEvents } from "./live";
 
 type OrderItem = Order["items"][number];
@@ -31,6 +33,11 @@ export function SessionPage() {
   const [voiding, setVoiding] = useState<OrderItem | null>(null);
   const [paying, setPaying] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [tool, setTool] = useState<null | "discount" | "split" | "move" | "merge">(null);
+  const [removing, setRemoving] = useState<StaffSession["bill"]["discounts"][number] | null>(null);
+  const [payPreset, setPayPreset] = useState<{ amount: number; reference: string; index: number } | null>(null);
+  // The split the waiter is collecting, share by share (W-44); kept until every share is paid.
+  const [plan, setPlan] = useState<(SplitPlan & { paid: number[] }) | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -122,6 +129,42 @@ export function SessionPage() {
             </button>
           )
         )}
+
+        {data.merged_into && (
+          <div className="alert alert-info">
+            This table was merged into another. <Link to={`/waiter/sessions/${data.merged_into}`}>Open the merged table</Link>
+          </div>
+        )}
+        {!closed && (
+          <div className="row">
+            <button onClick={() => setTool("move")}>Move table…</button>
+            <button onClick={() => setTool("merge")}>Merge another table in…</button>
+            {s.status === "bill_requested" ? (
+              <button disabled={busy} onClick={() => void run(() => api.billRequested(sid, false))}>
+                Resume ordering
+              </button>
+            ) : (
+              <button disabled={busy} onClick={() => void run(() => api.billRequested(sid, true))}>
+                Request bill for the table
+              </button>
+            )}
+          </div>
+        )}
+        {s.status === "bill_requested" && !closed && (
+          <div className="alert alert-info" role="status">
+            The bill has been requested: guests can’t order more until you resume ordering.
+          </div>
+        )}
+        {data.requests.map((r) => (
+          <div key={r.id} className="alert alert-warn spread" role="status">
+            <strong>
+              {r.kind === "call_waiter" ? "The table is calling for a waiter" : "The table asked for the bill"} · {timeOf(r.created_at)}
+            </strong>
+            <button disabled={busy} onClick={() => void run(() => api.resolveRequest(r.id))}>
+              Done
+            </button>
+          </div>
+        ))}
 
         {ready.length > 0 && !closed && (
           <div className="alert alert-ok spread" role="status">
@@ -234,6 +277,18 @@ export function SessionPage() {
             <button onClick={print}>Print bill</button>
           </div>
           <BillView bill={data.bill} />
+          {!closed && data.bill.discounts.length > 0 && (
+            <ul className="list-plain card">
+              {data.bill.discounts.map((d) => (
+                <li key={d.id} className="spread">
+                  <span>
+                    Discount: {d.reason} ({d.kind === "percent" ? `${d.value / 100}%` : formatMoney(d.value)})
+                  </span>
+                  <button onClick={() => setRemoving(d)}>Remove</button>
+                </li>
+              ))}
+            </ul>
+          )}
           {data.payments.length > 0 && (
             <div className="card">
               <h3>Payments</h3>
@@ -250,10 +305,49 @@ export function SessionPage() {
               </ul>
             </div>
           )}
+          {plan && !closed && data.bill.balance > 0 && (
+            <section className="card stack" aria-label="Split shares">
+              <div className="spread">
+                <h3>Split: collect each share</h3>
+                <button className="btn-link" onClick={() => setPlan(null)}>
+                  Clear split
+                </button>
+              </div>
+              <ul className="list-plain">
+                {plan.shares.map((sh, i) => (
+                  <li key={sh.label} className="spread">
+                    <span>
+                      <strong>{sh.label}</strong>
+                      {sh.items && <span className="small muted"> · {sh.items.join(", ")}</span>}
+                    </span>
+                    <span className="row">
+                      <strong>{formatMoney(sh.amount)}</strong>
+                      {plan.paid.includes(i) ? (
+                        <span className="chip chip-served">Paid</span>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setPayPreset({ amount: sh.amount, reference: sh.label, index: i });
+                            setPaying(true);
+                          }}
+                        >
+                          Record {sh.label.toLowerCase()}
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {!closed && (
             <div className="row">
               <button className="btn-primary" disabled={data.bill.balance <= 0} onClick={() => setPaying(true)}>
                 Record payment
+              </button>
+              <button onClick={() => setTool("discount")}>Discount…</button>
+              <button disabled={data.bill.lines.length === 0} onClick={() => setTool("split")}>
+                Split bill…
               </button>
               <button className={data.bill.balance === 0 ? "btn-primary" : ""} onClick={() => setClosing(true)}>
                 {data.bill.balance === 0 ? "Close bill" : "Close unpaid…"}
@@ -287,15 +381,39 @@ export function SessionPage() {
         />
       )}
       {voiding && <VoidDialog item={voiding} onClose={() => setVoiding(null)} onDone={() => { setVoiding(null); reload(); }} />}
+      {tool === "discount" && <DiscountDialog sessionId={sid} onClose={() => setTool(null)} onDone={() => { setTool(null); reload(); }} />}
+      {removing && <RemoveDiscountDialog sessionId={sid} discount={removing} onClose={() => setRemoving(null)} onDone={() => { setRemoving(null); reload(); }} />}
+      {tool === "split" && (
+        <SplitDialog
+          data={data}
+          onClose={() => setTool(null)}
+          onPayShare={(p, i) => {
+            setTool(null);
+            setPlan({ ...p, paid: [] });
+            setPayPreset({ amount: p.shares[i]!.amount, reference: p.shares[i]!.label, index: i });
+            setPaying(true);
+          }}
+        />
+      )}
+      {(tool === "move" || tool === "merge") && (
+        <MoveOrMergeDialog data={data} mode={tool} onClose={() => setTool(null)} onDone={() => { setTool(null); reload(); }} />
+      )}
       {paying && (
         <PaymentDialog
           sessionId={sid}
           balance={data.bill.balance}
-          onClose={() => setPaying(false)}
+          presetAmount={payPreset ? Math.min(payPreset.amount, data.bill.balance) : undefined}
+          presetReference={payPreset?.reference}
+          onClose={() => {
+            setPaying(false);
+            setPayPreset(null);
+          }}
           onDone={(doc) => {
             // Apply the server's bill at once, so the next payment starts from the new balance.
             setData((d) => (d ? { ...d, bill: doc.bill, payments: doc.payments } : d));
+            if (payPreset && plan) setPlan({ ...plan, paid: [...plan.paid, payPreset.index] });
             setPaying(false);
+            setPayPreset(null);
             reload();
           }}
         />
@@ -326,44 +444,6 @@ function AllergyEditor(props: { initial: string; onClose: () => void; onSave: (t
         Save
       </button>
     </Modal>
-  );
-}
-
-/** Manager approval on this device: pick the manager, they type their staff PIN (W-33, W-43). */
-function ManagerApproval(props: { value: Approval | null; onChange: (a: Approval | null) => void }) {
-  const auth = useAuth();
-  const api = useMemo(() => waiterApi(auth.api), [auth.api]);
-  const [managers, setManagers] = useState<Manager[]>([]);
-  const [id, setId] = useState("");
-  const [pin, setPin] = useState("");
-  const isManager = auth.staff?.roles.includes("manager") ?? false;
-  const { onChange } = props;
-  useEffect(() => {
-    if (!isManager) api.managers().then((r) => setManagers(r.managers)).catch(() => undefined);
-  }, [api, isManager]);
-  useEffect(() => {
-    onChange(id && /^\d{6}$/.test(pin) ? { approver_id: id, approver_pin: pin } : null);
-  }, [id, pin, onChange]);
-  if (isManager) return <p className="small muted">You are a manager: this is approved by you.</p>;
-  return (
-    <fieldset className="card stack" style={{ margin: 0 }}>
-      <legend style={{ fontWeight: 700 }}>Manager approval</legend>
-      <div className="field">
-        <label htmlFor="mgr">Manager</label>
-        <select id="mgr" value={id} onChange={(e) => setId(e.target.value)}>
-          <option value="">Choose…</option>
-          {managers.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor="mpin">Manager’s 6-digit PIN</label>
-        <input id="mpin" type="password" inputMode="numeric" maxLength={6} autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} />
-      </div>
-    </fieldset>
   );
 }
 
@@ -415,13 +495,21 @@ function VoidDialog(props: { item: OrderItem; onClose: () => void; onDone: () =>
 
 const METHODS: PaymentMethod[] = ["cash", "card", "upi", "other"];
 
-function PaymentDialog(props: { sessionId: string; balance: number; onClose: () => void; onDone: (doc: BillDoc) => void }) {
+export function PaymentDialog(props: {
+  sessionId: string;
+  balance: number;
+  onClose: () => void;
+  onDone: (doc: BillDoc) => void;
+  /** Preset from a split share. */
+  presetAmount?: number;
+  presetReference?: string;
+}) {
   const auth = useAuth();
   const api = useMemo(() => waiterApi(auth.api), [auth.api]);
   const [method, setMethod] = useState<PaymentMethod>("cash");
-  const [amount, setAmount] = useState(toRupeeInput(props.balance));
-  const [edited, setEdited] = useState(false);
-  const [reference, setReference] = useState("");
+  const [amount, setAmount] = useState(toRupeeInput(props.presetAmount ?? props.balance));
+  const [edited, setEdited] = useState(props.presetAmount !== undefined);
+  const [reference, setReference] = useState(props.presetReference ?? "");
   // Follow the balance while the waiter hasn't typed an amount (it can change live, e.g. a void).
   useEffect(() => {
     if (!edited) setAmount(toRupeeInput(props.balance));
