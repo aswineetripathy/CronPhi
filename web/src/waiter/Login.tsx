@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ApiError, errorMessage } from "../api/client";
+import { ApiError, createClient, errorMessage } from "../api/client";
 import { ErrorAlert } from "../components/ui";
 import { unlockAudio } from "../lib/alert";
 import { useAuth } from "./auth";
@@ -15,6 +15,7 @@ export function Login() {
   const [needTotp, setNeedTotp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [training, setTraining] = useState(false);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -22,8 +23,18 @@ export function Login() {
     setBusy(true);
     setError(null);
     try {
-      if (mode === "pin") await login({ phone: phone.trim(), pin });
-      else await login({ email: email.trim(), password, ...(totp ? { totp_code: totp } : {}) });
+      let outlet: Record<string, string> = {};
+      if (training) {
+        try {
+          const t = await createClient({ auth: () => null }).get<{ outlet_id: string }>("/api/v1/staff/auth/training");
+          outlet = { outlet_id: t.outlet_id };
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 404) throw new ApiError(404, "no_training", "Training mode isn’t set up yet — ask an admin to reset it.");
+          throw e;
+        }
+      }
+      if (mode === "pin") await login({ ...outlet, phone: phone.trim(), pin });
+      else await login({ ...outlet, email: email.trim(), password, ...(totp ? { totp_code: totp } : {}) });
     } catch (err) {
       if (err instanceof ApiError && err.code === "totp_required") setNeedTotp(true);
       setError(errorMessage(err));
@@ -72,9 +83,16 @@ export function Login() {
             )}
           </>
         )}
+        <label className="toggle-row" style={{ fontWeight: 400, minHeight: 48 }}>
+          <span>
+            Practice in training mode
+            <span className="hint" style={{ display: "block" }}>Use the trainee login from your manager. Nothing reaches the real kitchen.</span>
+          </span>
+          <input type="checkbox" checked={training} onChange={(e) => setTraining(e.target.checked)} style={{ width: 24, minHeight: 24 }} />
+        </label>
         <ErrorAlert error={error} />
         <button className="btn-primary btn-block" type="submit" disabled={busy}>
-          Sign in
+          {training ? "Sign in to training" : "Sign in"}
         </button>
       </form>
     </main>

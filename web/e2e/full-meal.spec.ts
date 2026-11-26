@@ -49,7 +49,7 @@ test("full meal: QR scan → order → add-on → kitchen → serve → pay → 
   await guest.getByRole("button", { name: /Masala Dosa/ }).click();
   await guest.getByRole("radio", { name: /Large/ }).check();
   await guest.getByRole("button", { name: "Add to cart" }).click();
-  await guest.getByRole("button", { name: /Cola, ₹90\.00/ }).click();
+  await guest.getByRole("button", { name: /Cola.*₹90\.00/ }).click();
   await guest.getByRole("dialog", { name: "Cola" }).getByRole("button", { name: "Add to cart" }).click();
   await guest.getByRole("link", { name: /Cart/ }).click();
   await guest.getByRole("button", { name: "Place order" }).click();
@@ -78,7 +78,7 @@ test("full meal: QR scan → order → add-on → kitchen → serve → pay → 
 
   // Add-on round from the verified phone: straight to the kitchen as ADD-ON (C-34, K-06).
   await guest.getByRole("link", { name: "Menu" }).click();
-  await guest.getByRole("button", { name: /Cola, ₹90\.00/ }).click();
+  await guest.getByRole("button", { name: /Cola.*₹90\.00/ }).click();
   await guest.getByRole("dialog", { name: "Cola" }).getByRole("button", { name: "Add to cart" }).click();
   await guest.getByRole("link", { name: /Cart/ }).click();
   await guest.getByRole("button", { name: "Place order" }).click();
@@ -114,12 +114,14 @@ test("full meal: QR scan → order → add-on → kitchen → serve → pay → 
   await expect(waiter.getByText("UPI · UPI-77", { exact: false })).toBeVisible();
 
   // Close (W-43): bill number, table back to Empty.
-  const number = `${financialYear()}/000001`;
   await waiter.getByRole("button", { name: "Close bill" }).click();
   await waiter.getByRole("dialog", { name: "Close the bill?" }).getByRole("button", { name: "Close bill" }).click();
-  await expect(waiter.getByRole("dialog", { name: "Bill closed" })).toContainText(number);
+  // Gapless numbering per financial year: "<FY>/<6 digits>" (other tests in this run close bills too).
+  const closed = waiter.getByRole("dialog", { name: "Bill closed" });
+  await expect(closed).toContainText(new RegExp(`${financialYear()}/\\d{6}`));
+  const number = new RegExp(`${financialYear()}/\\d{6}`).exec(await closed.innerText())![0];
   await waiter.getByRole("link", { name: "Back to the floor" }).click();
-  await expect(waiter.getByRole("button", { name: "Table T2, Empty" })).toBeVisible();
+  await expect(waiter.getByRole("button", { name: /^T2\s*Empty/ })).toBeVisible();
 
   // The guest's phone shows the final bill and can download it (C-43).
   await expect(guest.getByRole("heading", { name: "Thank you!" })).toBeVisible();
