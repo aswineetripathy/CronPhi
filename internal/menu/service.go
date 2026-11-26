@@ -14,6 +14,7 @@ import (
 	"github.com/aswineetripathy/cronphi/internal/platform/db"
 	"github.com/aswineetripathy/cronphi/internal/platform/db/dbgen"
 	"github.com/aswineetripathy/cronphi/internal/platform/httpx"
+	"github.com/aswineetripathy/cronphi/internal/platform/outlet"
 )
 
 type Service struct {
@@ -77,6 +78,8 @@ type Menu struct {
 	GeneratedAt time.Time      `json:"generated_at"`
 	TaxClasses  []TaxClass     `json:"tax_classes,omitempty"`
 	Categories  []MenuCategory `json:"categories"`
+	// DietaryTags guests can put on a round or a line (C-24).
+	DietaryTags []string `json:"dietary_tags"`
 }
 
 type MenuCategory struct {
@@ -169,7 +172,14 @@ func (s *Service) buildMenu(ctx context.Context, outletID uuid.UUID, includeTax 
 		itemsByCat[it.CategoryID] = append(itemsByCat[it.CategoryID], it)
 	}
 
-	m := &Menu{Currency: o.Currency, GeneratedAt: now.UTC(), Categories: []MenuCategory{}}
+	st, err := outlet.ParseSettings(o.Settings)
+	if err != nil {
+		return nil, err
+	}
+	m := &Menu{Currency: o.Currency, GeneratedAt: now.UTC(), Categories: []MenuCategory{}, DietaryTags: st.DietaryTags}
+	if m.DietaryTags == nil {
+		m.DietaryTags = []string{}
+	}
 	if includeTax {
 		tcs, err := q.ListTaxClasses(ctx, outletID)
 		if err != nil {
@@ -738,6 +748,9 @@ func (s *Service) ArchiveModifier(ctx context.Context, outletID, id uuid.UUID) e
 }
 
 // bump invalidates this instance's cached menu after a write (whether or not it committed).
+// Invalidate drops the outlet's cached menu (a change outside the menu tables, e.g. settings).
+func (s *Service) Invalidate(outletID uuid.UUID) { s.bump(outletID) }
+
 func (s *Service) bump(outletID uuid.UUID) {
 	s.mu.Lock()
 	s.gen++

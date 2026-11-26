@@ -16,7 +16,7 @@ import (
 const ackAllergy = `-- name: AckAllergy :one
 UPDATE orders SET allergy_ack_by = $2, allergy_ack_by_staff = $3, allergy_ack_at = now()
 WHERE id = $1
-RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
 `
 
 type AckAllergyParams struct {
@@ -48,6 +48,10 @@ func (q *Queries) AckAllergy(ctx context.Context, arg AckAllergyParams) (Order, 
 		&i.RequestHash,
 		&i.AllergyAckByStaff,
 		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
 	)
 	return i, err
 }
@@ -56,7 +60,7 @@ const completeOrderIfDone = `-- name: CompleteOrderIfDone :one
 UPDATE orders SET status = 'completed'
 WHERE orders.id = $1 AND orders.status = 'confirmed'
   AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = orders.id AND oi.status NOT IN ('served', 'voided'))
-RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at
+RETURNING id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags
 `
 
 // A round is completed when every item is Served or Voided (section 4).
@@ -83,12 +87,16 @@ func (q *Queries) CompleteOrderIfDone(ctx context.Context, id uuid.UUID) (Order,
 		&i.RequestHash,
 		&i.AllergyAckByStaff,
 		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
 	)
 	return i, err
 }
 
 const getItemsByIDs = `-- name: GetItemsByIDs :many
-SELECT id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason FROM order_items WHERE outlet_id = $1 AND id = ANY($2::uuid[])
+SELECT id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason, tags FROM order_items WHERE outlet_id = $1 AND id = ANY($2::uuid[])
 `
 
 type GetItemsByIDsParams struct {
@@ -132,6 +140,7 @@ func (q *Queries) GetItemsByIDs(ctx context.Context, arg GetItemsByIDsParams) ([
 			&i.LineNo,
 			&i.RecalledAt,
 			&i.RecallReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -144,7 +153,7 @@ func (q *Queries) GetItemsByIDs(ctx context.Context, arg GetItemsByIDsParams) ([
 }
 
 const getOrderForUpdate = `-- name: GetOrderForUpdate :one
-SELECT id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at FROM orders WHERE outlet_id = $1 AND id = $2 FOR UPDATE
+SELECT id, outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status, idempotency_key, confirmed_at, expires_at, allergies_snapshot, allergy_ack_by, allergy_ack_at, created_at, updated_at, request_hash, allergy_ack_by_staff, allergy_changed_at, decided_by, decided_at, reject_reason, tags FROM orders WHERE outlet_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetOrderForUpdateParams struct {
@@ -175,6 +184,10 @@ func (q *Queries) GetOrderForUpdate(ctx context.Context, arg GetOrderForUpdatePa
 		&i.RequestHash,
 		&i.AllergyAckByStaff,
 		&i.AllergyChangedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.RejectReason,
+		&i.Tags,
 	)
 	return i, err
 }
@@ -192,7 +205,7 @@ func (q *Queries) KitchenLastSeen(ctx context.Context, outletID uuid.UUID) (time
 }
 
 const listItemsForOrders = `-- name: ListItemsForOrders :many
-SELECT id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY order_id, line_no
+SELECT id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason, tags FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY order_id, line_no
 `
 
 func (q *Queries) ListItemsForOrders(ctx context.Context, orderIds []uuid.UUID) ([]OrderItem, error) {
@@ -230,6 +243,7 @@ func (q *Queries) ListItemsForOrders(ctx context.Context, orderIds []uuid.UUID) 
 			&i.LineNo,
 			&i.RecalledAt,
 			&i.RecallReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -243,7 +257,7 @@ func (q *Queries) ListItemsForOrders(ctx context.Context, orderIds []uuid.UUID) 
 
 const listKitchenOrders = `-- name: ListKitchenOrders :many
 
-SELECT o.id, o.outlet_id, o.session_id, o.round_no, o.source, o.placed_by_device, o.placed_by_staff, o.status, o.idempotency_key, o.confirmed_at, o.expires_at, o.allergies_snapshot, o.allergy_ack_by, o.allergy_ack_at, o.created_at, o.updated_at, o.request_hash, o.allergy_ack_by_staff, o.allergy_changed_at, t.number AS table_number, ts.party_size
+SELECT o.id, o.outlet_id, o.session_id, o.round_no, o.source, o.placed_by_device, o.placed_by_staff, o.status, o.idempotency_key, o.confirmed_at, o.expires_at, o.allergies_snapshot, o.allergy_ack_by, o.allergy_ack_at, o.created_at, o.updated_at, o.request_hash, o.allergy_ack_by_staff, o.allergy_changed_at, o.decided_by, o.decided_at, o.reject_reason, o.tags, t.number AS table_number, ts.party_size
 FROM orders o
 JOIN table_sessions ts ON ts.id = o.session_id
 JOIN dining_tables t ON t.id = ts.table_id
@@ -276,6 +290,10 @@ type ListKitchenOrdersRow struct {
 	RequestHash       []byte
 	AllergyAckByStaff *uuid.UUID
 	AllergyChangedAt  *time.Time
+	DecidedBy         *uuid.UUID
+	DecidedAt         *time.Time
+	RejectReason      *string
+	Tags              []string
 	TableNumber       string
 	PartySize         int32
 }
@@ -312,6 +330,10 @@ func (q *Queries) ListKitchenOrders(ctx context.Context, arg ListKitchenOrdersPa
 			&i.RequestHash,
 			&i.AllergyAckByStaff,
 			&i.AllergyChangedAt,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.RejectReason,
+			&i.Tags,
 			&i.TableNumber,
 			&i.PartySize,
 		); err != nil {
@@ -444,7 +466,7 @@ func (q *Queries) ListReadyItemsByTable(ctx context.Context, outletID uuid.UUID)
 }
 
 const lockItems = `-- name: LockItems :many
-SELECT id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason FROM order_items WHERE outlet_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE
+SELECT id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason, tags FROM order_items WHERE outlet_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE
 `
 
 type LockItemsParams struct {
@@ -488,6 +510,7 @@ func (q *Queries) LockItems(ctx context.Context, arg LockItemsParams) ([]OrderIt
 			&i.LineNo,
 			&i.RecalledAt,
 			&i.RecallReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -500,7 +523,7 @@ func (q *Queries) LockItems(ctx context.Context, arg LockItemsParams) ([]OrderIt
 }
 
 const lockOrderItems = `-- name: LockOrderItems :many
-SELECT id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason FROM order_items WHERE order_id = $1 ORDER BY id FOR UPDATE
+SELECT id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason, tags FROM order_items WHERE order_id = $1 ORDER BY id FOR UPDATE
 `
 
 func (q *Queries) LockOrderItems(ctx context.Context, orderID uuid.UUID) ([]OrderItem, error) {
@@ -538,6 +561,7 @@ func (q *Queries) LockOrderItems(ctx context.Context, orderID uuid.UUID) ([]Orde
 			&i.LineNo,
 			&i.RecalledAt,
 			&i.RecallReason,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -653,7 +677,7 @@ const voidItem = `-- name: VoidItem :one
 UPDATE order_items
 SET status = 'voided', voided_at = now(), void_reason = $2, voided_by = $3, void_approved_by = $4
 WHERE id = $1
-RETURNING id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason
+RETURNING id, outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id, tax_rate_bp, prep_minutes_snapshot, note, status, void_reason, voided_by, void_approved_by, sent_at, preparing_at, ready_at, served_at, voided_at, created_at, updated_at, line_no, recalled_at, recall_reason, tags
 `
 
 type VoidItemParams struct {
@@ -697,6 +721,7 @@ func (q *Queries) VoidItem(ctx context.Context, arg VoidItemParams) (OrderItem, 
 		&i.LineNo,
 		&i.RecalledAt,
 		&i.RecallReason,
+		&i.Tags,
 	)
 	return i, err
 }

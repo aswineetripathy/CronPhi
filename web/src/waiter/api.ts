@@ -1,5 +1,5 @@
 import type { ApiClient } from "../api/client";
-import type { BillDoc, Manager, PaymentMethod, SplitResult, CartLineInput, FloorSnapshot, Menu, MenuItem, PlaceResult, SeatRequest, SessionView, StaffSession, TableTile } from "../api/types";
+import type { BillDoc, Manager, PaymentMethod, SplitResult, CartLineInput, FloorSnapshot, Menu, MenuItem, PlaceResult, SeatRequest, SessionView, StaffSession, TableTile, Order } from "../api/types";
 import type { PollResult } from "../live/live";
 
 const enc = encodeURIComponent;
@@ -53,5 +53,12 @@ export function waiterApi(api: ApiClient) {
     merge: (intoId: string, fromId: string) => api.post<SessionView>(`/api/v1/staff/sessions/${enc(intoId)}/merge`, { from_session_id: fromId }),
     billRequested: (id: string, requested: boolean) => api.post<SessionView>(`/api/v1/staff/sessions/${enc(id)}/bill-requested`, { requested }),
     resolveRequest: (requestId: string) => api.post<void>(`/api/v1/staff/service-requests/${enc(requestId)}/resolve`),
+    // B-04: guest rounds placed after Request bill
+    approveRound: (orderId: string) => api.post<Order>(`/api/v1/staff/orders/${enc(orderId)}/approve`),
+    rejectRound: (orderId: string, reason: string) => api.post<void>(`/api/v1/staff/orders/${enc(orderId)}/reject`, { reason }),
+    // W-36: table assignment
+    floorStaff: () => api.get<{ staff: { id: string; name: string; roles: string[] }[] }>("/api/v1/staff/floor-staff"),
+    assign: (tableIds: string[], staffId: string | null) => api.post<void>("/api/v1/staff/assignments", { table_ids: tableIds, staff_id: staffId }),
+    clearAssignments: () => api.post<{ cleared: number }>("/api/v1/staff/assignments/clear"),
   };
 }

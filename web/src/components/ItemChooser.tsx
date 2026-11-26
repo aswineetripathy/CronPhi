@@ -9,12 +9,20 @@ export interface Chosen {
   modifier_ids: UUID[];
   modifier_names: string[];
   note: string;
+  tags: string[];
 }
 
 const NOTE_MAX = 200;
 
 /** Item detail: quantity, modifier groups (required/optional, single/multi) and a note (C-12). */
-export function ItemChooser(props: { item: MenuItem; onAdd: (c: Chosen) => void; onClose: () => void; addLabel?: string }) {
+export function ItemChooser(props: {
+  item: MenuItem;
+  onAdd: (c: Chosen) => void;
+  onClose: () => void;
+  addLabel?: string;
+  /** The outlet's dietary preference tags (C-24). */
+  dietaryTags?: string[];
+}) {
   const { item } = props;
   const [qty, setQty] = useState(1);
   const [chosen, setChosen] = useState<Set<UUID>>(() => {
@@ -27,6 +35,7 @@ export function ItemChooser(props: { item: MenuItem; onAdd: (c: Chosen) => void;
     return s;
   });
   const [note, setNote] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [touched, setTouched] = useState(false);
   const noteId = useId();
   const err = selectionError(item, chosen);
@@ -48,7 +57,7 @@ export function ItemChooser(props: { item: MenuItem; onAdd: (c: Chosen) => void;
     setTouched(true);
     if (err) return;
     const mods = item.modifier_groups.flatMap((g) => g.modifiers.filter((m) => chosen.has(m.id)));
-    props.onAdd({ qty, modifier_ids: mods.map((m) => m.id), modifier_names: mods.map((m) => m.name), note: note.trim() });
+    props.onAdd({ qty, modifier_ids: mods.map((m) => m.id), modifier_names: mods.map((m) => m.name), note: note.trim(), tags });
   };
 
   return (
@@ -99,9 +108,13 @@ export function ItemChooser(props: { item: MenuItem; onAdd: (c: Chosen) => void;
         );
       })}
 
+      {(props.dietaryTags?.length ?? 0) > 0 && (
+        <TagPicker legend="Dietary preferences for this dish" offered={props.dietaryTags!} value={tags} onChange={setTags} />
+      )}
+
       <div className="field">
         <label htmlFor={noteId}>Note for the kitchen</label>
-        <textarea id={noteId} maxLength={NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. less oil, no onion" />
+        <textarea id={noteId} maxLength={NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. less oil, extra chutney" />
         <div className="hint">{note.length}/{NOTE_MAX}</div>
       </div>
 
@@ -121,5 +134,29 @@ export function ItemChooser(props: { item: MenuItem; onAdd: (c: Chosen) => void;
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Dietary preference tags as toggles (C-24), e.g. Jain, No garlic. */
+export function TagPicker(props: { legend: string; offered: string[]; value: string[]; onChange: (tags: string[]) => void }) {
+  return (
+    <fieldset className="tag-picker">
+      <legend>{props.legend}</legend>
+      <div className="row">
+        {props.offered.map((t) => {
+          const on = props.value.includes(t);
+          return (
+            <label key={t} className={"tag-toggle" + (on ? " on" : "")}>
+              <input
+                type="checkbox"
+                checked={on}
+                onChange={() => props.onChange(on ? props.value.filter((x) => x !== t) : [...props.value, t])}
+              />
+              {t}
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }

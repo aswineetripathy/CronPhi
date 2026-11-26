@@ -55,6 +55,7 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	a.Admin = admin.NewService(d, a.Auth)
 	a.Menu = menu.NewService(d)
 	a.Tailer.OnEvent(func(ev events.Event) { a.Menu.InvalidateOn(ev.Type, ev.OutletID) })
+	a.Admin.OnSettingsChanged = a.Menu.Invalidate
 	a.Floor = floor.NewService(d, cfg.PublicBaseURL, sealer, cfg.LookupKey)
 	a.Orders = ordering.NewService(d, a.Floor)
 	a.Kitchen = kitchen.NewService(d, a.Orders)

@@ -31,6 +31,7 @@ var (
 	kitchen    = []string{"kds", "chef"}
 	guestOnly  = []string{"guest"}
 	adminOnly  = []string{"admin"}
+	managers   = []string{"manager", "admin", "adminNoMFA"} // admin(s) here also hold the manager role
 	signedIn   = []string{"guest", "kds", "waiter", "chef", "manager", "admin", "adminNoMFA"}
 )
 
@@ -140,6 +141,13 @@ var matrix = map[string][]string{
 	"POST /api/v1/staff/service-requests/{id}/resolve":                floorStaff,
 	"POST /api/v1/guest/sessions/{id}/service-requests":               guestOnly,
 	"GET /api/v1/admin/reports/{name}":                                adminOnly,
+	"POST /api/v1/staff/orders/{id}/approve":                          floorStaff,
+	"POST /api/v1/staff/orders/{id}/reject":                           floorStaff,
+	"GET /api/v1/staff/floor-staff":                                   floorStaff,
+	"POST /api/v1/staff/assignments":                                  floorStaff,
+	"POST /api/v1/staff/assignments/clear":                            managers,
+	"GET /api/v1/admin/audit":                                         adminOnly,
+	"GET /api/v1/admin/audit/actions":                                 adminOnly,
 }
 
 // registeredRoutes finds every mux.Handle/HandleFunc pattern in the source, so a new route that is

@@ -38,11 +38,13 @@ type Modifier struct {
 }
 
 type Item struct {
-	ID          uuid.UUID  `json:"id"`
-	Qty         int32      `json:"qty"`
-	Name        string     `json:"name"`
-	Modifiers   []string   `json:"modifiers"`
-	Note        string     `json:"note"`
+	ID        uuid.UUID `json:"id"`
+	Qty       int32     `json:"qty"`
+	Name      string    `json:"name"`
+	Modifiers []string  `json:"modifiers"`
+	Note      string    `json:"note"`
+	// Tags are the guest's dietary preferences for this line (C-24), e.g. "Jain".
+	Tags        []string   `json:"tags"`
 	Status      string     `json:"status"`
 	PrepMinutes int32      `json:"prep_minutes"`
 	VoidReason  *string    `json:"void_reason,omitempty"`
@@ -69,7 +71,9 @@ type Ticket struct {
 	NeedsAck     bool       `json:"needs_ack"`
 	NewAllergy   bool       `json:"new_allergy"`
 	AllergyAckAt *time.Time `json:"allergy_ack_at"`
-	Items        []Item     `json:"items"`
+	// Tags are dietary preferences for the whole round (C-24).
+	Tags  []string `json:"tags"`
+	Items []Item   `json:"items"`
 }
 
 type Board struct {
@@ -122,7 +126,7 @@ func (s *Service) Tickets(ctx context.Context, outletID uuid.UUID, recall bool) 
 	all := make([]Ticket, 0, len(rows))
 	for _, r := range rows {
 		t := Ticket{OrderID: r.ID, SessionID: r.SessionID, TableNumber: r.TableNumber, PartySize: r.PartySize,
-			ConfirmedAt: *r.ConfirmedAt, AllergyAckAt: r.AllergyAckAt, Items: []Item{}}
+			ConfirmedAt: *r.ConfirmedAt, AllergyAckAt: r.AllergyAckAt, Items: []Item{}, Tags: orEmpty(r.Tags)}
 		if r.RoundNo != nil {
 			t.RoundNo = *r.RoundNo
 			t.AddOn = *r.RoundNo > 1
@@ -158,7 +162,7 @@ func (s *Service) Tickets(ctx context.Context, outletID uuid.UUID, recall bool) 
 					}
 				}
 			}
-			t.Items = append(t.Items, Item{ID: it.ID, Qty: it.Qty, Name: it.NameSnapshot, Modifiers: orEmpty(modsByItem[it.ID]), Note: it.Note,
+			t.Items = append(t.Items, Item{ID: it.ID, Qty: it.Qty, Name: it.NameSnapshot, Modifiers: orEmpty(modsByItem[it.ID]), Note: it.Note, Tags: orEmpty(it.Tags),
 				Status: it.Status, PrepMinutes: it.PrepMinutesSnapshot, VoidReason: it.VoidReason, VoidedAt: it.VoidedAt, RecalledAt: it.RecalledAt})
 		}
 		switch {

@@ -20,6 +20,7 @@ type ItemView struct {
 	UnitPrice   int64            `json:"unit_price"`
 	Modifiers   []PricedModifier `json:"modifiers"`
 	Note        string           `json:"note"`
+	Tags        []string         `json:"tags"`
 	Status      string           `json:"status"`
 	LineTotal   int64            `json:"line_total"`
 	PrepMinutes int32            `json:"prep_minutes"`
@@ -50,7 +51,12 @@ type OrderView struct {
 	CreatedAt       time.Time  `json:"created_at"`
 	ConfirmedAt     *time.Time `json:"confirmed_at"`
 	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
-	Items           []ItemView `json:"items"`
+	// Tags are dietary preferences for the whole round (C-24).
+	Tags []string `json:"tags"`
+	// DecidedAt and RejectReason: the waiter's decision on a round placed after Request bill (B-04).
+	DecidedAt    *time.Time `json:"decided_at,omitempty"`
+	RejectReason *string    `json:"reject_reason,omitempty"`
+	Items        []ItemView `json:"items"`
 }
 
 // sessionData is everything about a session's orders, loaded once and shared by order views and the bill.
@@ -128,7 +134,7 @@ func (d *sessionData) orderView(o dbgen.Order) OrderView {
 		ID: o.ID, SessionID: o.SessionID, TableID: d.table.ID, TableNumber: d.table.Number, PartySize: d.sess.PartySize,
 		RoundNo: o.RoundNo, Source: o.Source, Status: o.Status, PlacedByDevice: o.PlacedByDevice, PlacedByStaff: o.PlacedByStaff,
 		AllergyAckAt: o.AllergyAckAt, CreatedAt: o.CreatedAt, ConfirmedAt: o.ConfirmedAt, ExpiresAt: o.ExpiresAt, Items: []ItemView{},
-		AddOn: o.RoundNo != nil && *o.RoundNo > 1,
+		AddOn: o.RoundNo != nil && *o.RoundNo > 1, Tags: nonNil(o.Tags), DecidedAt: o.DecidedAt, RejectReason: o.RejectReason,
 	}
 	if billed(o.Status) {
 		if t := floor.AllergyText(o.AllergiesSnapshot); t != "" {
@@ -147,7 +153,7 @@ func (d *sessionData) orderView(o dbgen.Order) OrderView {
 		v.FirstFromDevice = first
 	}
 	for _, it := range d.items[o.ID] {
-		iv := ItemView{ID: it.ID, MenuItemID: it.MenuItemID, Name: it.NameSnapshot, Qty: it.Qty, UnitPrice: it.UnitPrice, Note: it.Note,
+		iv := ItemView{ID: it.ID, MenuItemID: it.MenuItemID, Name: it.NameSnapshot, Qty: it.Qty, UnitPrice: it.UnitPrice, Note: it.Note, Tags: nonNil(it.Tags),
 			Status: it.Status, PrepMinutes: it.PrepMinutesSnapshot, VoidReason: it.VoidReason, SentAt: it.SentAt, PreparingAt: it.PreparingAt,
 			ReadyAt: it.ReadyAt, ServedAt: it.ServedAt, VoidedAt: it.VoidedAt, Modifiers: []PricedModifier{}}
 		var deltas int64
@@ -194,14 +200,15 @@ func (d *sessionData) bill() calc.Bill {
 	return calc.Compute(lines, ds, d.paid, d.rounding)
 }
 
-// rounds returns confirmed/completed orders oldest round first, and pending/expired ones separately.
+// rounds returns confirmed/completed orders oldest round first, and separately those not in the
+// kitchen: waiting for a PIN or for approval, or rejected (expired ones are left out).
 func (d *sessionData) rounds() (rounds, waiting []OrderView) {
 	rounds, waiting = []OrderView{}, []OrderView{}
 	for _, o := range d.orders {
 		switch {
 		case billed(o.Status):
 			rounds = append(rounds, d.orderView(o))
-		case o.Status == "pending_pin":
+		case o.Status == "pending_pin", o.Status == "pending_approval", o.Status == "rejected":
 			waiting = append(waiting, d.orderView(o))
 		}
 	}

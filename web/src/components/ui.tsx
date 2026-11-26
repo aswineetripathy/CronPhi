@@ -64,8 +64,11 @@ const statusLabel: Record<ItemStatus, string> = {
   voided: "Cancelled",
 };
 
-export function StatusChip({ status }: { status: ItemStatus | "expired" }) {
-  const label = status === "expired" ? "Expired" : statusLabel[status];
+export function StatusChip({ status, waitingFor }: { status: ItemStatus | "expired"; waitingFor?: Order["status"] }) {
+  let label = status === "expired" ? "Expired" : statusLabel[status];
+  // An item not yet sent is waiting for whatever its round waits for (B-04: the waiter, not a PIN).
+  if (status === "pending" && waitingFor === "pending_approval") label = "Awaiting approval";
+  if (status === "pending" && waitingFor === "rejected") label = "Declined";
   return <span className={`chip chip-${status}`}>{label}</span>;
 }
 
@@ -82,7 +85,13 @@ export function RoundCard({
   actions?: (item: Order["items"][number]) => ReactNode;
   header?: ReactNode;
 }) {
-  const title = order.round_no ? `Round ${order.round_no}` : "Waiting for PIN";
+  const title = order.round_no
+    ? `Round ${order.round_no}`
+    : order.status === "pending_approval"
+      ? "Waiting for approval"
+      : order.status === "rejected"
+        ? "Declined"
+        : "Waiting for PIN";
   return (
     <div className="card stack">
       <div className="spread">
@@ -97,6 +106,11 @@ export function RoundCard({
         </span>
       </div>
       {header}
+      {order.tags?.length > 0 && (
+        <div className="small">
+          Whole order: <Tags tags={order.tags} />
+        </div>
+      )}
       <ul className="list-plain">
         {order.items.map((it) => (
           <li key={it.id} className="spread">
@@ -106,10 +120,11 @@ export function RoundCard({
               </div>
               {it.modifiers.length > 0 && <div className="small muted">{it.modifiers.map((m) => m.name).join(", ")}</div>}
               {it.note && <div className="small">Note: “{it.note}”</div>}
+              <Tags tags={it.tags} />
               {it.void_reason && <div className="small">Cancelled: {it.void_reason}</div>}
             </div>
             <div className="row">
-              <StatusChip status={it.status} />
+              <StatusChip status={it.status} waitingFor={order.status} />
               {actions?.(it)}
             </div>
           </li>
@@ -205,4 +220,18 @@ export function useNow(ms = 15_000): number {
     return () => clearInterval(t);
   }, [ms]);
   return now;
+}
+
+/** Tags shown on a line, a round or a kitchen ticket. */
+export function Tags({ tags }: { tags?: string[] }) {
+  if (!tags?.length) return null;
+  return (
+    <span className="diet-tags">
+      {tags.map((t) => (
+        <span key={t} className="diet-tag">
+          {t}
+        </span>
+      ))}
+    </span>
+  );
 }

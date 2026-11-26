@@ -26,6 +26,7 @@ func NewHandlers(s *Service) *Handlers {
 
 func (h *Handlers) Register(mux *http.ServeMux) {
 	admin := identity.Admin()
+	h.registerAssignments(mux)
 	mux.Handle("GET /api/v1/guest/tables/{qr_code}", identity.Guard(identity.Guest(), h.guestTable))
 
 	mux.Handle("GET /api/v1/admin/areas", identity.Guard(admin, h.listAreas))
