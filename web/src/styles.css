@@ -190,3 +190,21 @@ textarea { min-height: 80px; resize: vertical; }
   position: sticky; top: 0; z-index: 35; padding: 8px 16px; text-align: center; font-weight: 800; color: #1d1d1b;
   background: repeating-linear-gradient(135deg, #f2b705 0 16px, #ffd54a 16px 32px);
 }
+
+/* ---------------------------------------------------------------- admin console */
+.admin .staff-nav { flex-wrap: wrap; }
+.admin .nav-title { margin-right: 8px; }
+table.data { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+table.data th, table.data td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.data thead th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
+table.data tfoot th { border-top: 2px solid var(--line); }
+table.data .num { text-align: right; font-variant-numeric: tabular-nums; }
+table.data td.actions { white-space: nowrap; text-align: right; }
+table.data td.actions > * + * { margin-left: 6px; }
+table.data tr.muted td { color: var(--muted); }
+table.data input, table.data select { min-height: var(--tap); }
+.table-scroll { overflow-x: auto; }
+.secret { border: 1px dashed var(--line); border-radius: 10px; padding: 10px 12px; }
+.secret code { font-size: 1.15rem; word-break: break-all; }
+fieldset.field { border: none; padding: 0; margin: 0 0 12px; }
+fieldset.field legend { font-weight: 600; margin-bottom: 6px; }

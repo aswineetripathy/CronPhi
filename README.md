@@ -3,8 +3,40 @@
 The table-ordering system described in [PRD.md](PRD.md): a Go backend (a modular monolith on
 PostgreSQL) and React front-ends for guests, waiters and the kitchen. Phases 0 (Foundations),
 1 (floor and ordering), 2 (kitchen and billing), 3 (hardening) and **5 (P1 features)** are built (PRD
-§11.1). Phase 4 is the pilot, which is operational. The admin console UI isn't built yet; its APIs
-are.
+§11.1), along with the **admin console**. Phase 4 is the pilot, which is operational.
+
+## Admin console
+
+`/admin` is a separate chunk: guests and waiters never download it. Sign-in is email, password and
+authenticator code only, because the admin APIs need the admin role *and* a second factor (§10.2).
+A reload keeps you signed in, since the refresh token remembers the second factor. Staff without the
+admin role are refused even if they're signed in on the waiter app.
+
+| Section | PRD | What it does |
+| --- | --- | --- |
+| Menu | A-01 | GST tax classes; categories with optional serving hours (e.g. breakfast 07:00–11:00); dishes with price, tax class, diet, spice, target prep time, photo URL and availability (86 here or on the waiter app); option groups ("choose 0 to 2") with options and price changes. Guests see changes at once |
+| Tables & QR | A-03 | Areas and tables; each table's QR as a PNG, or printable QR cards for every table as one PDF; **New QR** replaces a code (the old card stops working at once) |
+| Staff | A-04 | Add staff with roles. Waiters, chefs and managers get a 6-digit PIN; admins get a password and an authenticator secret (with an "open in authenticator" link). Secrets are shown **once**. Edit roles, deactivate (signs them out everywhere), new PIN, set password, reset 2FA. Locked accounts are flagged. You can't remove your own admin access |
+| Devices | A-05 | Register kitchen screens and shared devices; the token is shown once and pasted into `/kds`; revoking disconnects at once |
+| Reports | A-07 | The five reports for any date range in the outlet's time zone, on screen (money in rupees, times as m:ss, totals) or as CSV |
+| Settings | A-06 | Name, address and GSTIN (printed on bills), time zone, bill rounding, closing time, and the seat-request, PIN-expiry and lockout limits, each checked against its allowed range |
+| Training | §11.1 Phase 3 | Set up or reset training mode; the trainee PINs and kitchen token are shown once |
+
+Deleting a dish, category, table or area archives it: past orders and bills keep their copies.
+QR images, PDFs and CSVs are fetched with the access token and saved as files, since a plain link
+can't carry the Authorization header. The service worker never caches `/api/`, so admin data
+isn't kept on the device.
+
+Tests: `web/e2e/admin.spec.ts` drives every section in the browser and checks each change where it
+takes effect:
+- a new dish and its options appear in the guest menu; marking it 86 hides it from ordering
+- the QR PNG and PDF are real files, and a replaced QR code stops working
+- a new waiter's one-time PIN signs in, and stops working once they're deactivated
+- a new kitchen token reads tickets, and gets 401 once revoked
+- settings survive a reload; the CSV header is exact
+
+The test removes what it creates, and every admin screen and dialog is in the WCAG 2.2 AA audit.
+A second test checks that a signed-in manager is refused.
 
 ## Phase 5 status (P1 features)
 
@@ -85,8 +117,8 @@ The other Phase 3 work:
   - **Isolation:** practice orders and bills never touch the live kitchen, floor or bill numbers, and
     training bills print as "TRAINING — NOT A BILL".
   - **Resetting again:** a new reset cuts off the previous trainees and devices.
-  - **Admin APIs:** `GET /api/v1/admin/training` shows the current one; there's no admin console UI
-    yet.
+  - **Admin:** the console's Training page sets it up, resets it and shows the current one
+    (`GET /api/v1/admin/training`).
 
 ## Phase 2 status
 
@@ -133,6 +165,7 @@ the API, so the refresh cookie and WebSocket need no CORS):
 | --- | --- | --- |
 | Guest PWA | `/t/:code` (QR), `/` (table picker), `/wait/:id`, `/s/:session` | Request or join a table, live "waiting for staff", menu with live 86s, item options and notes, server-priced cart kept in IndexedDB, allergy question, PIN pad, my orders with live status, running bill. Installable; the menu and app shell stay viewable offline, orders never queue offline |
 | Kitchen display | `/kds` (loaded only there) | Set up once with the device token from admin; see Phase 2 |
+| Admin console | `/admin` (loaded only there) | Menu, tables and QR codes, staff, devices, reports, settings, training; see [Admin console](#admin-console) |
 | Waiter app | `/waiter` (loaded only by staff) | Phone + PIN or email login; live floor with state colours *and* labels, badges and "Needs action"; confirm / reject / seat elsewhere; reserve, walk-in; table screen with PIN (hide, regenerate), phones (unlock, remove), allergies, rounds, waiting-for-PIN, bill, order on the guest's behalf; 86 toggles; sound + vibration alerts |
 
 `web/src/live/live.ts` is the live-update client every screen uses. It replays from `since`, applies
@@ -201,7 +234,9 @@ make bootstrap OUTLET="Demo Café" NAME="Owner" EMAIL=owner@example.com
 make run                       # migrates on start, serves :8080, metrics on :9090
 ```
 
-`bootstrap` prints a TOTP secret once. Add it to an authenticator app, because admin login needs it:
+`bootstrap` prints a TOTP secret once. Add it to an authenticator app, because admin login needs it.
+Then open `http://localhost:8080/admin` to set up the menu, tables, staff and kitchen screens. Or
+use the API directly:
 
 ```bash
 curl -s localhost:8080/api/v1/staff/auth/login -H 'Content-Type: application/json' \
