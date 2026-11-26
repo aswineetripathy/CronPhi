@@ -40,7 +40,6 @@ export function MenuTab() {
               className={"card item" + (it.available_now ? "" : " unavailable")}
               disabled={!it.available_now}
               onClick={() => setOpen(it)}
-              aria-label={`${it.name}, ${formatMoney(it.price)}${it.available_now ? "" : ", not available"}`}
             >
               {it.image_url ? <img src={it.image_url} alt="" loading="lazy" /> : null}
               <span className="grow stack" style={{ display: "block" }}>

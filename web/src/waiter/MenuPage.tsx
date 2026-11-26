@@ -55,9 +55,9 @@ export function MenuPage() {
                   className={it.available ? "btn-danger" : "btn-primary"}
                   disabled={busy === it.id}
                   onClick={() => void toggle(it.id, !it.available)}
-                  aria-label={it.available ? `Mark ${it.name} not available` : `Mark ${it.name} available`}
                 >
                   {it.available ? "86 it" : "Available again"}
+                  <span className="sr-only"> — {it.name}</span>
                 </button>
               </li>
             ))}

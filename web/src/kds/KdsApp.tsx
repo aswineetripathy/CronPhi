@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiError, createClient, errorMessage } from "../api/client";
 import type { Board, Ticket } from "../api/types";
+import { TrainingBanner } from "../components/TrainingBanner";
 import { ErrorAlert, Modal, useNow } from "../components/ui";
 import { alertTone, getVolume, setVolume, unlockAudio } from "../lib/alert";
 import type { PollResult } from "../live/live";
@@ -269,6 +270,7 @@ function KitchenBoard({ token, onSignOut }: { token: string; onSignOut: () => vo
 
   return (
     <div className={`kds${flash ? " kds-flash" : ""}`}>
+      <TrainingBanner api={api} />
       {live.status !== "live" && (
         <div className="kds-offline" role="alert">
           OFFLINE — orders may be missing

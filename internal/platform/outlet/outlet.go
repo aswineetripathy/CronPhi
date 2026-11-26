@@ -19,8 +19,9 @@ import (
 func Resolve(ctx context.Context, q *dbgen.Queries, r *http.Request, explicit *uuid.UUID) (dbgen.Outlet, error) {
 	if explicit != nil {
 		o, err := q.GetOutlet(ctx, *explicit)
-		if db.IsNotFound(err) {
-			return o, httpx.BadRequest("outlet_unknown", "Unknown outlet")
+		if db.IsNotFound(err) || (err == nil && o.ArchivedAt != nil) {
+			// An archived (old training) outlet is gone for good.
+			return dbgen.Outlet{}, httpx.BadRequest("outlet_unknown", "Unknown outlet")
 		}
 		return o, err
 	}

@@ -5,7 +5,7 @@ export
 SQLC_VERSION := v1.31.1
 TEST_DATABASE_URL ?= postgres://cronphi:cronphi@localhost:5432/cronphi_test?sslmode=disable
 
-.PHONY: run build test test-unit generate check-generated lint vuln fmt db-up migrate bootstrap web-install web-dev web-build web-test e2e
+.PHONY: run build test test-unit generate check-generated lint vuln fmt db-up migrate bootstrap web-install web-dev web-build web-test e2e loadtest
 
 run:            ## run the API (loads .env)
 	go run ./cmd/server serve
@@ -39,7 +39,7 @@ vuln:
 
 db-up:          ## start the dev database and create the test database
 	docker compose up -d --wait postgres
-	for db in cronphi_test cronphi_e2e; do \
+	for db in cronphi_test cronphi_e2e cronphi_load; do \
 		docker compose exec -T postgres psql -U cronphi -tc "SELECT 1 FROM pg_database WHERE datname='$$db'" | grep -q 1 || \
 		docker compose exec -T postgres createdb -U cronphi $$db; \
 	done
@@ -66,3 +66,7 @@ web-test:
 E2E_DATABASE_URL ?= postgres://cronphi:cronphi@localhost:5432/cronphi_e2e?sslmode=disable
 e2e: web-build  ## browser end-to-end tests against E2E_DATABASE_URL (schema is dropped!)
 	cd web && E2E_DATABASE_URL="$(E2E_DATABASE_URL)" npx playwright test
+
+LOAD_DATABASE_URL ?= postgres://cronphi:cronphi@localhost:5432/cronphi_load?sslmode=disable
+loadtest:       ## PRD 10.1 load test: 100 tables, 600 phones, 20 waiters, 6 KDS (schema of LOAD_DATABASE_URL is dropped!)
+	LOAD_DATABASE_URL="$(LOAD_DATABASE_URL)" ./scripts/loadtest.sh $(ARGS)

@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/aswineetripathy/cronphi/internal/admin"
@@ -20,6 +21,7 @@ import (
 	"github.com/aswineetripathy/cronphi/internal/platform/httpx"
 	"github.com/aswineetripathy/cronphi/internal/platform/idempotency"
 	"github.com/aswineetripathy/cronphi/internal/platform/web"
+	"github.com/aswineetripathy/cronphi/internal/training"
 )
 
 type App struct {
@@ -51,6 +53,7 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	})
 	a.Admin = admin.NewService(d, a.Auth)
 	a.Menu = menu.NewService(d)
+	a.Tailer.OnEvent(func(ev events.Event) { a.Menu.InvalidateOn(ev.Type, ev.OutletID) })
 	a.Floor = floor.NewService(d, cfg.PublicBaseURL, sealer, cfg.LookupKey)
 	a.Orders = ordering.NewService(d, a.Floor)
 	a.Kitchen = kitchen.NewService(d, a.Orders)
@@ -90,6 +93,7 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	ordering.NewHandlers(a.Orders).Register(mux)
 	kitchen.NewHandlers(a.Kitchen, a.Orders).Register(mux)
 	billing.NewHandlers(a.Billing).Register(mux)
+	training.NewHandlers(training.NewService(d, a.Floor)).Register(mux)
 
 	a.Handler = httpx.Chain(httpx.Routed(mux),
 		httpx.RequestMeta(cfg.TrustProxy),
@@ -97,7 +101,15 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 		httpx.Observe,
 		httpx.SecurityHeaders(cfg.CookieSecure),
 		a.Auth.Middleware,
-		idempotency.Middleware(d, ordering.HandlesOwnIdempotency),
+		idempotency.Middleware(d, func(r *http.Request) bool {
+			return ordering.HandlesOwnIdempotency(r) || returnsSecret(r)
+		}),
 	)
 	return a, nil
 }
+
+// secretRoutes return a secret exactly once (a staff PIN, a TOTP secret, a device token). Their
+// responses must never be stored by the idempotency cache, which keeps response bodies for 24 h.
+var secretRoutes = regexp.MustCompile(`^/api/v1/(admin/staff(/[^/]+/(reset-pin|reset-totp))?|admin/devices|admin/training/reset|guest/devices)$`)
+
+func returnsSecret(r *http.Request) bool { return secretRoutes.MatchString(r.URL.Path) }

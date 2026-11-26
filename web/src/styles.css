@@ -185,3 +185,8 @@ textarea { min-height: 80px; resize: vertical; }
 .void-tag { color: var(--danger); text-decoration: none; display: inline-block; }
 .ticket footer { padding-top: 4px; }
 @media (max-width: 900px) { .kds-columns { grid-template-columns: 1fr; } }
+
+.banner-training {
+  position: sticky; top: 0; z-index: 35; padding: 8px 16px; text-align: center; font-weight: 800; color: #1d1d1b;
+  background: repeating-linear-gradient(135deg, #f2b705 0 16px, #ffd54a 16px 32px);
+}

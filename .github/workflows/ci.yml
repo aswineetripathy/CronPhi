@@ -100,6 +100,36 @@ jobs:
             web/test-results
             web/e2e/.state/server.log
 
+  loadtest:
+    runs-on: ubuntu-latest
+    needs: [test]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cronphi
+          POSTGRES_PASSWORD: cronphi
+          POSTGRES_DB: cronphi_load
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cronphi"
+          --health-interval 2s
+          --health-retries 30
+    env:
+      LOAD_DATABASE_URL: postgres://cronphi:cronphi@localhost:5432/cronphi_load?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Full PRD capacity on a shared 4-vCPU runner that also hosts PostgreSQL and all 626 simulated
+      # devices. Correctness and the KDS delivery targets are enforced as specified. API latency on
+      # this runner is ~40x slower per request than on dedicated cores, so here it is a regression
+      # budget (about 2x what the runner measures today); the strict 300 ms target is measured with
+      # `make loadtest` on dedicated cores (see README, Phase 3).
+      - name: PRD 10.1 load test (100 tables, 600 phones, 20 waiters, 6 KDS; 60 s of service)
+        run: ./scripts/loadtest.sh -duration 60s -p95-api 1.5s
+
   docker:
     runs-on: ubuntu-latest
     needs: [test, web]
