@@ -6,6 +6,7 @@ import { ItemChooser } from "../components/ItemChooser";
 import { BillView, ErrorAlert, Modal, RoundCard, since, timeOf, useNow } from "../components/ui";
 import { addEntry, emptyCart, problemsByUid, removeEntry, submissionKey, toInput, type Cart } from "../lib/cart";
 import { downloadFile } from "../lib/download";
+import { randomId } from "../lib/uuid";
 import { formatMoney } from "../lib/money";
 import { parseRupees, toRupeeInput } from "../lib/rupees";
 import { useDebounced } from "../live/useLive";
@@ -549,7 +550,7 @@ export function PaymentDialog(props: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // One key per payment the waiter is entering, so a retry after a dropped connection can't charge twice.
-  const [key] = useState(() => crypto.randomUUID());
+  const [key] = useState(() => randomId());
   const paise = parseRupees(amount);
   const submit = async () => {
     if (paise === null) return;

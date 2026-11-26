@@ -311,8 +311,12 @@ export function Floor() {
       {dialog?.kind === "table" && (
         <TableDialog
           tile={tileById.get(dialog.tile.id) ?? dialog.tile}
+          requests={snap.seat_requests.filter((r) => r.table_id === dialog.tile.id && r.status === "pending")}
+          now={now}
           busy={busy}
           onClose={() => setDialog(null)}
+          onConfirm={(r) => void confirm(r)}
+          onReject={(r) => setDialog({ kind: "reject", req: r })}
           onApply={(body) =>
             void act(async () => {
               const r = await api.setState(tileById.get(dialog.tile.id) ?? dialog.tile, body);
@@ -415,8 +419,49 @@ function RejectDialog(props: { req: SeatRequest; busy: boolean; onClose: () => v
 
 function TableDialog(props: {
   tile: TableTile;
+  /** Requests from guests' phones waiting for this table: they come first. */
+  requests: SeatRequest[];
+  now: number;
   busy: boolean;
   onClose: () => void;
+  onConfirm: (r: SeatRequest) => void;
+  onReject: (r: SeatRequest) => void;
+  onApply: (body: { state: string; party_size?: number; reservation?: { name?: string; party_size?: number; time?: string } }) => void;
+}) {
+  const t = props.tile;
+  return (
+    <Modal title={`Table ${t.number} · ${stateLabel[t.state]}`} onClose={props.onClose}>
+      {props.requests.length > 0 ? (
+        <>
+          {props.requests.map((r) => (
+            <section key={r.id} className="card stack" aria-label={`Seat request from a phone at ${t.number}`}>
+              <h3>A guest at this table is waiting on their phone</h3>
+              <p style={{ margin: 0 }}>
+                {r.party_size} {r.party_size === 1 ? "person" : "people"}
+                {r.guest_name ? ` · ${r.guest_name}` : ""} · waiting {since(r.created_at, props.now)}
+              </p>
+              <div className="row">
+                <button className="btn-primary" disabled={props.busy} onClick={() => props.onConfirm(r)}>
+                  Confirm their request
+                </button>
+                <button disabled={props.busy} onClick={() => props.onReject(r)}>
+                  Reject
+                </button>
+              </div>
+            </section>
+          ))}
+          <p className="small muted">To seat someone else here, reject the request first.</p>
+        </>
+      ) : (
+        <TableActions {...props} />
+      )}
+    </Modal>
+  );
+}
+
+function TableActions(props: {
+  tile: TableTile;
+  busy: boolean;
   onApply: (body: { state: string; party_size?: number; reservation?: { name?: string; party_size?: number; time?: string } }) => void;
 }) {
   const t = props.tile;
@@ -432,7 +477,7 @@ function TableDialog(props: {
     return d.toISOString();
   };
   return (
-    <Modal title={`Table ${t.number} · ${stateLabel[t.state]}`} onClose={props.onClose}>
+    <>
       <section className="card stack">
         <h3>{t.state === "reserved" ? "Seat the reserved party" : "Seat a walk-in"}</h3>
         <div className="qty" role="group" aria-label="Party size">
@@ -474,6 +519,6 @@ function TableDialog(props: {
           Clear reservation
         </button>
       )}
-    </Modal>
+    </>
   );
 }

@@ -400,6 +400,16 @@ func (s *Service) ChangeState(ctx context.Context, outletID, tableID uuid.UUID, 
 			if in.PartySize == 0 {
 				return httpx.FieldError("party_size", "is required to seat a party")
 			}
+			// A guest at this table is already waiting on their phone: seating a walk-in here would
+			// open a session their phone isn't part of and leave them on the waiting screen.
+			pending, err := q.HasPendingSeatRequest(ctx, tableID)
+			if err != nil {
+				return err
+			}
+			if pending {
+				return httpx.Conflict("seat_request_pending", fmt.Sprintf(
+					"A guest at %s has asked for this table from their phone. Confirm their request, or reject it first to seat someone else.", t.Number))
+			}
 			sess, nt, pin, err := s.openSession(ctx, q, t, in.PartySize, actor, uuid.Nil)
 			if err != nil {
 				return err

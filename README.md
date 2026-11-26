@@ -253,6 +253,27 @@ waiters still can.
 end-to-end tests in `internal/app/app_test.go` and by `cmd/wsclient`.
 
 
+## Try it on your computer and phones (local demo)
+
+```bash
+DEMO_DATABASE_URL=postgres://user@localhost:5432/cronphi_demo scripts/demo.sh start
+```
+
+This builds everything and starts the server on your Wi-Fi address (e.g. `http://192.168.1.6:8080`),
+so phones on the same network can use it. On the first run it creates a demo café:
+- a 25-dish menu with a breakfast window and options
+- 12 tables across Indoor and Terrace
+- two waiters, a manager and a kitchen screen
+
+The sign-ins and table links are written to `.demo/logins.txt` (git-ignored). Use
+`scripts/demo.sh info` to see them again, `stop` to stop, and `reset` to wipe the demo data and start
+fresh. Scan a table's QR code from the admin console's printable cards, or open its link.
+
+It runs over plain HTTP. That means phones can't install it as an app or use it offline, the
+kitchen screen can't keep itself awake, and Copy buttons may not work; all of these need HTTPS. If a
+phone can't connect, allow the port through the firewall (e.g. `sudo ufw allow 8080/tcp`). Not for
+production.
+
 ## Quick start
 
 Requirements: Go 1.27+ and PostgreSQL 16+. Docker is optional; it's only used for the database.

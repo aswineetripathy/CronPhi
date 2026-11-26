@@ -4,6 +4,7 @@ import { ItemChooser } from "../components/ItemChooser";
 import { DietMark, Spice } from "../components/ui";
 import { addEntry } from "../lib/cart";
 import { formatMoney } from "../lib/money";
+import { PlusIcon, SearchIcon, Zigzag } from "./icons";
 import { useSession } from "./Session";
 
 type DietFilter = "all" | "veg" | "vegan";
@@ -17,7 +18,7 @@ const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCas
 /** Categories and items with photo, price, diet mark and spice; 86'd items greyed live (C-10, C-11).
  * Search by name and Veg / Vegan filters (C-13). */
 export function MenuTab() {
-  const { menu, cart, setCart } = useSession();
+  const { menu, cart, setCart, data, outletName } = useSession();
   const [open, setOpen] = useState<MenuItem | null>(null);
   const [added, setAdded] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -31,13 +32,19 @@ export function MenuTab() {
     .map((c) => ({ ...c, items: c.items.filter((it) => dietOk(it.diet, diet) && (q === "" || fold(it.name).includes(q))) }))
     .filter((c) => c.items.length > 0);
   const shown = cats.reduce((n, c) => n + c.items.length, 0);
+  const party = data.session.party_size;
   return (
     <main className="page stack">
+      <header className="g-hero">
+        {party > 0 && <p className="g-eyebrow">Party of {party}</p>}
+        <h1>{outletName ? `Welcome to ${outletName}.` : "Welcome."}</h1>
+      </header>
       <div className="menu-tools stack">
-        <div className="field" style={{ margin: 0 }}>
+        <div className="g-search">
           <label htmlFor={searchId} className="sr-only">
             Search the menu
           </label>
+          <SearchIcon />
           <input id={searchId} type="search" placeholder="Search dishes" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
         <div className="row" role="group" aria-label="Diet">
@@ -73,13 +80,16 @@ export function MenuTab() {
           </p>
         )}
       </div>
-      <nav className="cat-nav" aria-label="Categories">
-        {cats.map((c) => (
-          <a key={c.id} className="btn" href={`#cat-${c.id}`}>
-            {c.name}
-          </a>
-        ))}
-      </nav>
+      {cats.length > 1 && (
+        <nav className="cat-nav" aria-label="Categories">
+          {cats.map((c) => (
+            <a key={c.id} className="btn" href={`#cat-${c.id}`}>
+              <Zigzag className="g-zig" />
+              {c.name}
+            </a>
+          ))}
+        </nav>
+      )}
       {added && (
         <div className="alert alert-ok" role="status">
           Added {added} to your cart
@@ -87,9 +97,11 @@ export function MenuTab() {
       )}
       {cats.map((c) => (
         <section key={c.id} id={`cat-${c.id}`} className="stack">
-          <h2>{c.name}</h2>
+          <h2 className="g-section-title">{c.name}</h2>
           {!c.available_now && c.available_from && (
-            <p className="small muted">Available {c.available_from}–{c.available_to}</p>
+            <p className="small muted">
+              Served {c.available_from}–{c.available_to}
+            </p>
           )}
           {c.items.map((it) => (
             <button
@@ -99,18 +111,23 @@ export function MenuTab() {
               onClick={() => setOpen(it)}
             >
               {it.image_url ? <img src={it.image_url} alt="" loading="lazy" /> : null}
-              <span className="grow stack" style={{ display: "block" }}>
-                <span className="spread">
-                  <strong>{it.name}</strong>
+              <span className="item-body">
+                <span className="spread" style={{ alignItems: "baseline" }}>
+                  <span className="item-name">{it.name}</span>
                   <span className="price">{formatMoney(it.price)}</span>
                 </span>
+                {it.description && <span className="item-desc">{it.description}</span>}
                 <span className="row">
                   <DietMark diet={it.diet} />
                   <Spice level={it.spice_level} />
-                  {!it.available_now && <strong className="small">Not available</strong>}
+                  {!it.available_now && <span className="g-unavailable">Not available</span>}
                 </span>
-                {it.description && <span className="small muted" style={{ display: "block" }}>{it.description}</span>}
               </span>
+              {it.available_now && (
+                <span className="item-add" aria-hidden="true">
+                  <PlusIcon />
+                </span>
+              )}
             </button>
           ))}
         </section>

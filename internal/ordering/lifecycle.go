@@ -93,6 +93,11 @@ func lockItems(ctx context.Context, q *dbgen.Queries, outletID uuid.UUID, ids []
 		if err != nil {
 			return nil, nil, err
 		}
+		// A closed bill is final: no more Start/Done, serving or voiding on its dishes (a kitchen
+		// screen that hadn't refreshed yet may still show the ticket for a moment).
+		if sess.Status == floor.SessionClosed {
+			return nil, nil, httpx.Conflict("session_closed", "This table's bill is closed")
+		}
 		lo := &lockedOrder{order: o, sess: sess}
 		if t, err := q.GetTable(ctx, dbgen.GetTableParams{OutletID: outletID, ID: sess.TableID}); err == nil {
 			lo.table = t.Number

@@ -31,6 +31,7 @@ test("menu search and filters, dietary tags, assignment, approval after Request 
   const g = await phone.newPage();
   await g.goto(`/t/${s.qrT9}`);
   await g.getByRole("button", { name: "Request table" }).click();
+  await expect(g.getByRole("heading", { name: "Waiting for staff to confirm your table" })).toBeVisible(); // the request has reached the server
   const fl = await call<{ seat_requests: { id: string; table_number: string }[] }>("GET", "/api/v1/staff/floor", apiWaiter);
   const seated = await call<{ session: { id: string; pin: string } }>(
     "POST", `/api/v1/staff/seat-requests/${fl.seat_requests.find((r) => r.table_number === "T9")!.id}/confirm`, apiWaiter, {});

@@ -99,3 +99,21 @@ describe("cart dietary tags (C-24)", () => {
     expect(pruneTags(p, ["Jain"])).toBe(p);
   });
 });
+
+describe("randomId on a plain-HTTP page (no crypto.randomUUID)", () => {
+  it("still makes distinct v4 UUIDs", async () => {
+    const { randomId } = await import("./uuid");
+    const orig = crypto.randomUUID;
+    Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
+    try {
+      const a = randomId();
+      const b = randomId();
+      expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(a).not.toBe(b);
+      // the cart works there too
+      expect(submissionKey(emptyCart()).key).toMatch(/^[0-9a-f-]{36}$/);
+    } finally {
+      Object.defineProperty(crypto, "randomUUID", { value: orig, configurable: true });
+    }
+  });
+});

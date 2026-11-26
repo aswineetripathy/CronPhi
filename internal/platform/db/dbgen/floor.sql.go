@@ -797,7 +797,7 @@ SELECT t.id, t.number, t.state, a.id AS area_id, a.name AS area_name, a.sort AS 
        EXISTS (SELECT 1 FROM table_sessions s WHERE s.table_id = t.id AND s.status <> 'closed') AS session_active
 FROM dining_tables t JOIN areas a ON a.id = t.area_id
 WHERE t.outlet_id = $1 AND t.archived_at IS NULL AND a.archived_at IS NULL
-ORDER BY a.sort, a.name, t.number
+ORDER BY a.sort, a.name, lower(substring(t.number from '^[^0-9]*')), substring(t.number from '[0-9]+')::numeric NULLS FIRST, t.number
 `
 
 type ListGuestTablesRow struct {
@@ -810,6 +810,7 @@ type ListGuestTablesRow struct {
 	SessionActive bool
 }
 
+// Natural order: T1, T2 … T10 (letters first, then the number as a number).
 func (q *Queries) ListGuestTables(ctx context.Context, outletID uuid.UUID) ([]ListGuestTablesRow, error) {
 	rows, err := q.db.Query(ctx, listGuestTables, outletID)
 	if err != nil {
@@ -1175,7 +1176,7 @@ SELECT t.id, t.outlet_id, t.number, t.area_id, t.capacity, t.qr_code, t.state, t
 FROM dining_tables t
 JOIN areas a ON a.id = t.area_id
 WHERE t.outlet_id = $1 AND t.archived_at IS NULL
-ORDER BY a.sort, a.name, t.number
+ORDER BY a.sort, a.name, lower(substring(t.number from '^[^0-9]*')), substring(t.number from '[0-9]+')::numeric NULLS FIRST, t.number
 `
 
 type ListTablesRow struct {
@@ -1198,6 +1199,7 @@ type ListTablesRow struct {
 }
 
 // ------------------------------------------------------------ tables
+// Natural order: T1, T2 … T10 (letters first, then the number as a number).
 func (q *Queries) ListTables(ctx context.Context, outletID uuid.UUID) ([]ListTablesRow, error) {
 	rows, err := q.db.Query(ctx, listTables, outletID)
 	if err != nil {

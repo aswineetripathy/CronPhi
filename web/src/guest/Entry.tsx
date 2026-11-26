@@ -42,14 +42,16 @@ export function Home() {
 
   return (
     <main className="page stack">
-      <h1>Choose your table</h1>
-      <p className="muted">Or scan the QR code on your table.</p>
+      <header className="g-hero">
+        <h1>Choose your table</h1>
+        <p className="muted">Or scan the QR code on your table.</p>
+      </header>
       <ErrorAlert error={error} />
       {!areas && !error && <p aria-busy="true">Loading…</p>}
       {areas?.map((a) => (
         <section key={a.name} className="stack">
           <h2>{a.name}</h2>
-          <div className="row">
+          <div className="g-tables">
             {a.tables.map((t) =>
               t.session_active ? (
                 <span key={t.id} className="btn" aria-disabled="true" title="This table already has guests">
@@ -139,9 +141,16 @@ export function TableEntry() {
   if (table?.session_active) {
     return (
       <main className="page stack">
-        <h1>Table {table.number}</h1>
-        <p>This table is already ordering. Join it to see the menu and add your own orders.</p>
-        <p className="muted small">You will enter the table PIN from your waiter when you place your first order.</p>
+        <header className="g-hero">
+          <p className="g-eyebrow">{table.area}</p>
+          <h1>Table {table.number}</h1>
+        </header>
+        <div className="card stack">
+          <p style={{ margin: 0 }}>This table is already ordering. Join it to see the menu and add your own orders.</p>
+          <p className="muted small" style={{ margin: 0 }}>
+            You will enter the table PIN from your waiter when you place your first order.
+          </p>
+        </div>
         <ErrorAlert error={error} />
         <button className="btn-primary btn-block" onClick={join} disabled={busy}>
           Join this table
@@ -152,8 +161,11 @@ export function TableEntry() {
 
   return (
     <main className="page stack">
-      <h1>{table ? `Table ${table.number}` : "Request this table"}</h1>
-      {table && <p className="muted">{table.area}</p>}
+      <header className="g-hero">
+        {table && <p className="g-eyebrow">{table.area}</p>}
+        <h1>{table ? `Table ${table.number}` : "Request this table"}</h1>
+        <p className="muted">Tell us how many of you there are, and a waiter will seat you.</p>
+      </header>
       <form onSubmit={request} className="card stack">
         <div className="field">
           <label id="party-label">How many people?</label>
@@ -245,8 +257,19 @@ export function Waiting() {
       {req.status === "pending" && (
         <>
           <h1>Waiting for staff to confirm your table</h1>
-          <p className="muted">Table {req.table_number} · {req.party_size} {req.party_size === 1 ? "person" : "people"}</p>
-          <p aria-live="polite" className="small muted">This screen updates by itself.</p>
+          <div className="g-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <div className="card stack">
+            <p style={{ margin: 0, fontWeight: 800 }}>
+              Table {req.table_number} · {req.party_size} {req.party_size === 1 ? "person" : "people"}
+            </p>
+            <p aria-live="polite" className="small muted" style={{ margin: 0 }}>
+              This screen updates by itself.
+            </p>
+          </div>
           {notice && (
             <div className="alert alert-warn" role="status">
               {notice}

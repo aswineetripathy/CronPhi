@@ -1,17 +1,36 @@
-import { StrictMode, Suspense, lazy } from "react";
+import { StrictMode, Suspense, lazy, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Outlet, Route, Routes } from "react-router-dom";
 import { Home, TableEntry, Waiting } from "./guest/Entry";
 import { CartTab } from "./guest/CartTab";
 import { MenuTab } from "./guest/MenuTab";
 import { BillTab, OrdersTab } from "./guest/OrdersTab";
 import { SessionShell } from "./guest/Session";
 import "./styles.css";
+import "./guest/fonts.css";
+import "./guest/guest.css";
 
 // The waiter app is a separate chunk: guests never download it.
 const WaiterApp = lazy(() => import("./waiter/WaiterApp"));
 const KdsApp = lazy(() => import("./kds/KdsApp"));
 const AdminApp = lazy(() => import("./admin/AdminApp"));
+
+/** The guest app's look (guest/guest.css); staff apps keep their own. Also tints the phone's browser bar. */
+function GuestLayout() {
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    const prev = meta?.getAttribute("content");
+    meta?.setAttribute("content", "#f4b8ae");
+    return () => {
+      if (prev) meta?.setAttribute("content", prev);
+    };
+  }, []);
+  return (
+    <div className="guest-app">
+      <Outlet />
+    </div>
+  );
+}
 
 function NotFound() {
   return (
@@ -26,15 +45,18 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/t/:code" element={<TableEntry />} />
-        <Route path="/pick/:tableId" element={<TableEntry />} />
-        <Route path="/wait/:id" element={<Waiting />} />
-        <Route path="/s/:sid" element={<SessionShell />}>
-          <Route index element={<MenuTab />} />
-          <Route path="cart" element={<CartTab />} />
-          <Route path="orders" element={<OrdersTab />} />
-          <Route path="bill" element={<BillTab />} />
+        <Route element={<GuestLayout />}>
+          <Route path="/" element={<Home />} />
+          <Route path="/t/:code" element={<TableEntry />} />
+          <Route path="/pick/:tableId" element={<TableEntry />} />
+          <Route path="/wait/:id" element={<Waiting />} />
+          <Route path="/s/:sid" element={<SessionShell />}>
+            <Route index element={<MenuTab />} />
+            <Route path="cart" element={<CartTab />} />
+            <Route path="orders" element={<OrdersTab />} />
+            <Route path="bill" element={<BillTab />} />
+          </Route>
+          <Route path="*" element={<NotFound />} />
         </Route>
         <Route
           path="/waiter/*"
@@ -60,7 +82,6 @@ createRoot(document.getElementById("root")!).render(
             </Suspense>
           }
         />
-        <Route path="*" element={<NotFound />} />
       </Routes>
     </BrowserRouter>
   </StrictMode>,
