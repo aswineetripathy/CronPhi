@@ -151,6 +151,7 @@ export function Floor() {
                   </div>
                   <div className="badges">
                     {t.badges.ready_items > 0 && <span className="badge">{t.badges.ready_items} ready</span>}
+                    {t.badges.call_waiter > 0 && <span className="badge">Calling</span>}
                     {t.badges.seat_requests > 0 && <span className="badge badge-info">{t.badges.seat_requests} request</span>}
                     {t.badges.pin_lockouts > 0 && <span className="badge">PIN lock</span>}
                     {t.badges.pending_pin_orders > 0 && <span className="badge badge-warn">waiting PIN</span>}
@@ -300,6 +301,7 @@ function ActionRow(props: {
   }
   const text = {
     items_ready: "Food ready to serve",
+    call_waiter: "Calling the waiter",
     pin_lockout: "Phone locked after wrong PINs",
     pending_pin: "Order waiting for the PIN",
     bill_requested: "Bill requested",

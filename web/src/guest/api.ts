@@ -52,6 +52,8 @@ export const guest = {
   place: (id: string, items: CartLineInput[], key: string, pin?: string) =>
     guestApi.post<PlaceResult>(`/api/v1/guest/sessions/${enc(id)}/orders`, pin ? { items, pin } : { items }, { idempotencyKey: key }),
   finalBill: (id: string) => guestApi.get<BillDoc>(`/api/v1/guest/sessions/${enc(id)}/bill`),
+  serviceRequest: (id: string, kind: "call_waiter" | "bill") =>
+    guestApi.post<{ merged: boolean }>(`/api/v1/guest/sessions/${enc(id)}/service-requests`, { kind }),
   poll: (since: number | null) => guestApi.get<PollResult>("/api/v1/events" + (since === null ? "" : `?since=${since}`)),
 };
 

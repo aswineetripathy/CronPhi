@@ -61,6 +61,7 @@ type TileSession struct {
 
 type Badges struct {
 	ReadyItems       int  `json:"ready_items"`
+	CallWaiter       int  `json:"call_waiter"`
 	SeatRequests     int  `json:"seat_requests"`
 	PINLockouts      int  `json:"pin_lockouts"`
 	PendingPINOrders int  `json:"pending_pin_orders"`
@@ -69,7 +70,7 @@ type Badges struct {
 
 // ActionItem is one entry of the "Needs action" list, oldest first (W-03).
 type ActionItem struct {
-	Kind        string     `json:"kind"` // seat_request | items_ready | pin_lockout | pending_pin | bill_requested | open_after_closing
+	Kind        string     `json:"kind"` // seat_request | items_ready | call_waiter | pin_lockout | pending_pin | bill_requested | open_after_closing
 	ID          uuid.UUID  `json:"id"`
 	TableID     uuid.UUID  `json:"table_id"`
 	TableNumber string     `json:"table_number"`
@@ -113,6 +114,10 @@ func (s *Service) Floor(ctx context.Context, outletID uuid.UUID) (Snapshot, erro
 		return snap, err
 	}
 	ready, err := q.ListReadyItemsByTable(ctx, outletID)
+	if err != nil {
+		return snap, err
+	}
+	calls, err := q.ListOpenServiceRequests(ctx, outletID)
 	if err != nil {
 		return snap, err
 	}
@@ -179,6 +184,14 @@ func (s *Service) Floor(ctx context.Context, outletID uuid.UUID) (Snapshot, erro
 	for _, r := range ready {
 		badge(r.TableID).ReadyItems = int(r.N)
 		snap.NeedsAction = append(snap.NeedsAction, ActionItem{Kind: "items_ready", ID: r.TableID, TableID: r.TableID, TableNumber: numbers[r.TableID], Since: r.Since})
+	}
+	for _, c := range calls {
+		if c.Kind != "call_waiter" {
+			continue // a bill request shows as the session's Bill requested state
+		}
+		badge(c.TableID).CallWaiter++
+		sid := c.SessionID
+		snap.NeedsAction = append(snap.NeedsAction, ActionItem{Kind: "call_waiter", ID: c.ID, TableID: c.TableID, TableNumber: numbers[c.TableID], SessionID: &sid, Since: c.CreatedAt})
 	}
 	afterClosing := pastClosing(st.ClosingTime, now.In(loc))
 	for _, se := range sessions {

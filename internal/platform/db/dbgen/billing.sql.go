@@ -16,7 +16,7 @@ const closeSession = `-- name: CloseSession :one
 UPDATE table_sessions
 SET status = 'closed', closed_at = now(), closed_by = $2, close_reason = $3
 WHERE id = $1 AND status <> 'closed'
-RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at
+RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into
 `
 
 type CloseSessionParams struct {
@@ -45,6 +45,7 @@ func (q *Queries) CloseSession(ctx context.Context, arg CloseSessionParams) (Tab
 		&i.Allergies,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MergedInto,
 	)
 	return i, err
 }
@@ -271,7 +272,7 @@ func (q *Queries) PurgeOldSessionAllergies(ctx context.Context) (int64, error) {
 }
 
 const setSessionStatus = `-- name: SetSessionStatus :one
-UPDATE table_sessions SET status = $2 WHERE id = $1 AND status <> 'closed' RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at
+UPDATE table_sessions SET status = $2 WHERE id = $1 AND status <> 'closed' RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into
 `
 
 type SetSessionStatusParams struct {
@@ -299,6 +300,7 @@ func (q *Queries) SetSessionStatus(ctx context.Context, arg SetSessionStatusPara
 		&i.Allergies,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MergedInto,
 	)
 	return i, err
 }

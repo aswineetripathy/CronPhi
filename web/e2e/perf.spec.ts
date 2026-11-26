@@ -32,7 +32,7 @@ async function timeToMenu(page: Page, go: () => Promise<unknown>): Promise<numbe
 
 test("menu is interactive within 3 s on a first 4G visit and within 1 s on repeat visits", async ({ browser }) => {
   const s = seed();
-  const waiter = await waiterAuth(s.waiterPhone, s.waiterPin);
+  const waiter = await waiterAuth(s.apiWaiterPhone, s.apiWaiterPin);
   const guest = await newGuest(s.qrT2);
   const { sid } = await seat(s.qrT2, guest, waiter);
 

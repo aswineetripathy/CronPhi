@@ -36,7 +36,7 @@ test("guest: no connection keeps the cart, the retry sends once, and the menu st
   const s = seed();
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
   const page = await ctx.newPage();
-  const waiter = await waiterAuth(s.waiterPhone, s.waiterPin);
+  const waiter = await waiterAuth(s.apiWaiterPhone, s.apiWaiterPin);
 
   await page.goto(`/t/${s.qrT3}`);
   await page.getByRole("button", { name: "Request table" }).click();
@@ -92,7 +92,7 @@ test("kitchen display: OFFLINE bar when the connection drops, missed tickets app
   await expect(kds.getByRole("region", { name: "New" })).toBeVisible();
   await expect(kds.getByText("OFFLINE — orders may be missing")).toHaveCount(0);
 
-  const waiter = await waiterAuth(s.waiterPhone, s.waiterPin);
+  const waiter = await waiterAuth(s.apiWaiterPhone, s.apiWaiterPin);
   const guest = await newGuest(s.qrT4);
   const { sid, pin } = await seat(s.qrT4, guest, waiter);
 
