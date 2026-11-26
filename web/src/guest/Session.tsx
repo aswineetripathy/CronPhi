@@ -11,6 +11,7 @@ import { useDebounced, useLive } from "../live/useLive";
 import { guest, guestApi, guestHeader, guestProtocolAuth } from "./api";
 import { TrainingBanner } from "../components/TrainingBanner";
 import type { BillDoc } from "../api/types";
+import { BellIcon, BillIcon, CartIcon, MenuIcon, OrdersIcon } from "./icons";
 
 interface SessionCtx {
   sessionId: string;
@@ -19,6 +20,8 @@ interface SessionCtx {
   cart: Cart;
   setCart: (c: Cart) => void;
   reload: () => void;
+  /** The café's name, for the welcome line (empty until loaded). */
+  outletName: string;
 }
 
 const Ctx = createContext<SessionCtx | null>(null);
@@ -42,6 +45,13 @@ export function SessionShell() {
   const [ended, setEnded] = useState<null | "closed" | "gone">(null);
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [outletName, setOutletName] = useState("");
+  useEffect(() => {
+    guest
+      .outlet()
+      .then((o) => setOutletName(o.name))
+      .catch(() => undefined); // only decoration
+  }, []);
 
   const loadSession = useCallback(async () => {
     try {
@@ -119,8 +129,8 @@ export function SessionShell() {
   }, [live.status, live.lastLiveAt, reloadSession, reloadMenu]);
 
   const value = useMemo(
-    () => (data ? { sessionId, data, menu, cart, setCart, reload: reloadSession } : null),
-    [sessionId, data, menu, cart, setCart, reloadSession],
+    () => (data ? { sessionId, data, menu, cart, setCart, reload: reloadSession, outletName } : null),
+    [sessionId, data, menu, cart, setCart, reloadSession, outletName],
   );
 
   if (ended === "closed") return <ThankYou sessionId={sessionId} />;
@@ -153,7 +163,7 @@ export function SessionShell() {
       )}
       <TrainingBanner api={guestApi} />
       <header className="topbar spread">
-        <strong>Table {value.data.session.table_number}</strong>
+        <strong className="g-table-pill">Table {value.data.session.table_number}</strong>
         {!value.data.verified ? (
           <span className="small muted">PIN needed at your first order</span>
         ) : value.data.open_requests.includes("call_waiter") ? (
@@ -167,11 +177,29 @@ export function SessionShell() {
       <Outlet />
       <nav className="tabs" aria-label="Sections">
         <NavLink to={`/s/${sessionId}`} end>
+          <MenuIcon />
           Menu
         </NavLink>
-        <NavLink to={`/s/${sessionId}/cart`}>Cart{count > 0 ? ` (${count})` : ""}</NavLink>
-        <NavLink to={`/s/${sessionId}/orders`}>My orders</NavLink>
-        <NavLink to={`/s/${sessionId}/bill`}>Bill</NavLink>
+        <NavLink to={`/s/${sessionId}/cart`}>
+          <CartIcon />
+          Cart
+          {count > 0 && (
+            <>
+              <span className="sr-only"> ({count})</span>
+              <span className="g-count" aria-hidden="true">
+                {count}
+              </span>
+            </>
+          )}
+        </NavLink>
+        <NavLink to={`/s/${sessionId}/orders`}>
+          <OrdersIcon />
+          My orders
+        </NavLink>
+        <NavLink to={`/s/${sessionId}/bill`}>
+          <BillIcon />
+          Bill
+        </NavLink>
       </nav>
     </Ctx.Provider>
   );
@@ -199,8 +227,10 @@ function ThankYou({ sessionId }: { sessionId: string }) {
     );
   return (
     <main className="page stack">
-      <h1>Thank you!</h1>
-      <p>Your table’s bill is closed. We hope to see you again.</p>
+      <div className="g-hero">
+        <h1>Thank you!</h1>
+        <p className="muted">Your table’s bill is closed. We hope to see you again.</p>
+      </div>
       <ErrorAlert error={error} />
       {doc && (
         <>
@@ -247,7 +277,7 @@ function CallWaiter({ sessionId, onDone }: { sessionId: string; onDone: () => vo
   const [busy, setBusy] = useState(false);
   return (
     <button
-      className="btn"
+      className="btn g-call"
       disabled={busy}
       onClick={() => {
         setBusy(true);
@@ -258,6 +288,7 @@ function CallWaiter({ sessionId, onDone }: { sessionId: string; onDone: () => vo
           .finally(() => setBusy(false));
       }}
     >
+      <BellIcon />
       Call waiter
     </button>
   );

@@ -262,6 +262,7 @@ FROM orders o
 JOIN table_sessions ts ON ts.id = o.session_id
 JOIN dining_tables t ON t.id = ts.table_id
 WHERE o.outlet_id = $1 AND o.status IN ('confirmed', 'completed') AND o.confirmed_at > $2::timestamptz
+  AND ts.status <> 'closed'
 ORDER BY o.confirmed_at, o.id
 `
 
@@ -300,7 +301,8 @@ type ListKitchenOrdersRow struct {
 
 // ------------------------------------------------------------ tickets
 // Rounds the kitchen may need to show: confirmed in the last day (open ones, the Done column,
-// the recall list and VOID alerts are all derived from these).
+// the recall list and VOID alerts are all derived from these). Once a table's bill is closed its
+// tickets leave the kitchen screen entirely: the guests have paid and gone.
 func (q *Queries) ListKitchenOrders(ctx context.Context, arg ListKitchenOrdersParams) ([]ListKitchenOrdersRow, error) {
 	rows, err := q.db.Query(ctx, listKitchenOrders, arg.OutletID, arg.Since)
 	if err != nil {

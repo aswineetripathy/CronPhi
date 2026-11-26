@@ -1,3 +1,4 @@
+import { randomId } from "./uuid";
 import type { CartLineInput, LineProblem, MenuItem, UUID } from "../api/types";
 
 export interface CartEntry {
@@ -25,7 +26,7 @@ export interface Cart {
 
 export const emptyCart = (): Cart => ({ entries: [], pendingKey: null, pendingFor: null });
 
-export const newUid = (): string => crypto.randomUUID();
+export const newUid = (): string => randomId();
 
 export function toInput(cart: Cart): CartLineInput[] {
   return cart.entries.map((e) => ({
@@ -65,7 +66,7 @@ export function pruneTags(cart: Cart, offered: string[]): Cart {
 export function submissionKey(cart: Cart): { cart: Cart; key: string } {
   const fp = fingerprint(cart);
   if (cart.pendingKey && cart.pendingFor === fp) return { cart, key: cart.pendingKey };
-  const key = crypto.randomUUID();
+  const key = randomId();
   return { cart: { ...cart, pendingKey: key, pendingFor: fp }, key };
 }
 

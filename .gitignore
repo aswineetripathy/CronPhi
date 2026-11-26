@@ -5,3 +5,6 @@ coverage.*
 .env
 .env.*
 !.env.example
+
+# Local demo state (scripts/demo.sh): keys, sign-ins, logs
+/.demo/

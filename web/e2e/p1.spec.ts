@@ -19,6 +19,7 @@ test("call waiter, request bill, move, merge, discount and split, end to end", a
   const a = await phoneA.newPage();
   await a.goto(`/t/${s.qrT6}`);
   await a.getByRole("button", { name: "Request table" }).click();
+  await expect(a.getByRole("heading", { name: "Waiting for staff to confirm your table" })).toBeVisible(); // the request has reached the server
   const floor = await call<{ seat_requests: { id: string; table_number: string }[] }>("GET", "/api/v1/staff/floor", waiterToken);
   const sr = floor.seat_requests.find((r) => r.table_number === "T6")!;
   const seated = await call<{ session: { id: string; pin: string } }>("POST", `/api/v1/staff/seat-requests/${sr.id}/confirm`, waiterToken, {});

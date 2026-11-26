@@ -29,7 +29,8 @@ SELECT t.*, a.name AS area_name, a.sort AS area_sort
 FROM dining_tables t
 JOIN areas a ON a.id = t.area_id
 WHERE t.outlet_id = $1 AND t.archived_at IS NULL
-ORDER BY a.sort, a.name, t.number;
+-- Natural order: T1, T2 … T10 (letters first, then the number as a number).
+ORDER BY a.sort, a.name, lower(substring(t.number from '^[^0-9]*')), substring(t.number from '[0-9]+')::numeric NULLS FIRST, t.number;
 
 -- name: GetTable :one
 SELECT * FROM dining_tables WHERE outlet_id = $1 AND id = $2 AND archived_at IS NULL;
@@ -231,4 +232,5 @@ SELECT t.id, t.number, t.state, a.id AS area_id, a.name AS area_name, a.sort AS 
        EXISTS (SELECT 1 FROM table_sessions s WHERE s.table_id = t.id AND s.status <> 'closed') AS session_active
 FROM dining_tables t JOIN areas a ON a.id = t.area_id
 WHERE t.outlet_id = $1 AND t.archived_at IS NULL AND a.archived_at IS NULL
-ORDER BY a.sort, a.name, t.number;
+-- Natural order: T1, T2 … T10 (letters first, then the number as a number).
+ORDER BY a.sort, a.name, lower(substring(t.number from '^[^0-9]*')), substring(t.number from '[0-9]+')::numeric NULLS FIRST, t.number;
