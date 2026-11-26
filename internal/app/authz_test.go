@@ -130,6 +130,16 @@ var matrix = map[string][]string{
 	"POST /api/v1/admin/training/reset":                      adminOnly,
 	"GET /api/v1/staff/auth/training":                        anyone,
 	"GET /api/v1/outlet":                                     signedIn,
+
+	"POST /api/v1/staff/sessions/{id}/discounts":                      floorStaff,
+	"POST /api/v1/staff/sessions/{id}/discounts/{discount_id}/remove": floorStaff,
+	"POST /api/v1/staff/sessions/{id}/split":                          floorStaff,
+	"POST /api/v1/staff/sessions/{id}/move":                           floorStaff,
+	"POST /api/v1/staff/sessions/{id}/merge":                          floorStaff,
+	"POST /api/v1/staff/sessions/{id}/bill-requested":                 floorStaff,
+	"POST /api/v1/staff/service-requests/{id}/resolve":                floorStaff,
+	"POST /api/v1/guest/sessions/{id}/service-requests":               guestOnly,
+	"GET /api/v1/admin/reports/{name}":                                adminOnly,
 }
 
 // registeredRoutes finds every mux.Handle/HandleFunc pattern in the source, so a new route that is
@@ -220,6 +230,8 @@ func TestAuthorizationMatrix(t *testing.T) {
 		path = strings.ReplaceAll(path, "/guest/sessions/{id}", "/guest/sessions/"+sid) // the guest's own session
 		path = strings.ReplaceAll(path, "{qr_code}", f.tables["T1"]["qr_code"].(string))
 		path = strings.ReplaceAll(path, "{device_id}", fake)
+		path = strings.ReplaceAll(path, "{discount_id}", fake)
+		path = strings.ReplaceAll(path, "{name}", "daily-sales")
 		path = strings.ReplaceAll(path, "{id}", fake)
 		return method, path
 	}
