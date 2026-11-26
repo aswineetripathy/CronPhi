@@ -220,6 +220,12 @@ FROM orders o JOIN table_sessions ts ON ts.id = o.session_id
 WHERE o.outlet_id = $1 AND o.status = 'pending_pin' AND o.expires_at > now()
 ORDER BY o.created_at;
 
+-- name: ListPendingApprovalOrders :many
+SELECT o.id, o.session_id, o.created_at, ts.table_id
+FROM orders o JOIN table_sessions ts ON ts.id = o.session_id
+WHERE o.outlet_id = $1 AND o.status = 'pending_approval'
+ORDER BY o.created_at;
+
 -- name: ListGuestTables :many
 SELECT t.id, t.number, t.state, a.id AS area_id, a.name AS area_name, a.sort AS area_sort,
        EXISTS (SELECT 1 FROM table_sessions s WHERE s.table_id = t.id AND s.status <> 'closed') AS session_active

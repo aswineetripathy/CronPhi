@@ -84,7 +84,7 @@ test("call waiter, request bill, move, merge, discount and split, end to end", a
   await a.getByRole("dialog").getByRole("button", { name: "Request bill" }).click();
   await expect(a.getByText("Bill requested: your waiter will bring it.")).toBeVisible();
   await expect(w.getByText("The table asked for the bill")).toBeVisible();
-  await expect(w.getByText("guests can’t order more until you resume ordering")).toBeVisible();
+  await expect(w.getByText("anything more the guests order waits for your approval")).toBeVisible();
 
   // ---- Discount (W-41): 10% with the manager's PIN on the waiter's device.
   await w.getByRole("button", { name: "Discount…" }).click();

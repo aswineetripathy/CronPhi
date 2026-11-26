@@ -61,6 +61,8 @@ export interface Menu {
   currency: string;
   generated_at: string;
   categories: MenuCategory[];
+  /** Dietary preference tags guests can apply (C-24). */
+  dietary_tags: string[];
 }
 
 // ---------------------------------------------------------------- tables & seating
@@ -129,6 +131,8 @@ export interface CartLineInput {
   modifier_ids: UUID[];
   note: string;
   price_version: number;
+  /** Dietary preference tags for this line (C-24); omitted when none. */
+  tags?: string[];
 }
 
 export interface PricedModifier {
@@ -149,7 +153,7 @@ export interface PricedLine {
   price_version: number;
 }
 
-export type ProblemReason = "item_unavailable" | "price_changed" | "invalid_modifiers" | "price_version_required";
+export type ProblemReason = "item_unavailable" | "price_changed" | "invalid_modifiers" | "price_version_required" | "invalid_tags";
 
 export interface LineProblem {
   index: number;
@@ -178,6 +182,7 @@ export interface OrderItem {
   unit_price: number;
   modifiers: PricedModifier[];
   note: string;
+  tags: string[];
   status: ItemStatus;
   line_total: number;
   prep_minutes: number;
@@ -192,7 +197,8 @@ export interface Order {
   party_size: number;
   round_no: number | null;
   source: "guest" | "waiter";
-  status: "pending_pin" | "confirmed" | "expired" | "completed";
+  /** pending_approval / rejected: a guest round placed after Request bill (B-04). */
+  status: "pending_pin" | "pending_approval" | "confirmed" | "rejected" | "expired" | "completed";
   placed_by_device?: UUID;
   placed_by_staff?: UUID;
   first_from_device: boolean;
@@ -201,11 +207,15 @@ export interface Order {
   created_at: string;
   confirmed_at: string | null;
   expires_at?: string | null;
+  /** Dietary preference tags for the whole round (C-24). */
+  tags: string[];
+  decided_at?: string;
+  reject_reason?: string;
   items: OrderItem[];
 }
 
 export interface PlaceResult {
-  status: "confirmed" | "pin_required";
+  status: "confirmed" | "pin_required" | "awaiting_approval";
   order: Order;
   replayed: boolean;
 }
@@ -288,6 +298,8 @@ export interface StaffSession {
   bill_number: string | null;
   requests: ServiceRequest[];
   merged_into?: UUID;
+  /** Guest rounds placed after Request bill, waiting for a waiter (B-04). */
+  awaiting_approval: Order[];
 }
 
 /** The bill as printed / frozen at closing. */
@@ -319,6 +331,7 @@ export interface KdsItem {
   name: string;
   modifiers: string[];
   note: string;
+  tags: string[];
   status: ItemStatus;
   prep_minutes: number;
   void_reason?: string | null;
@@ -342,6 +355,7 @@ export interface Ticket {
   needs_ack: boolean;
   new_allergy: boolean;
   allergy_ack_at: string | null;
+  tags: string[];
   items: KdsItem[];
 }
 
@@ -359,6 +373,7 @@ export interface Badges {
   seat_requests: number;
   pin_lockouts: number;
   pending_pin_orders: number;
+  awaiting_approval: number;
   bill_requested: boolean;
 }
 
@@ -378,10 +393,12 @@ export interface TableTile {
     has_allergies: boolean;
   } | null;
   badges: Badges;
+  /** The waiter this table is assigned to (W-36). */
+  assigned_to: { id: UUID; name: string } | null;
 }
 
 export interface ActionItem {
-  kind: "seat_request" | "items_ready" | "call_waiter" | "pin_lockout" | "pending_pin" | "bill_requested" | "open_after_closing";
+  kind: "seat_request" | "items_ready" | "call_waiter" | "pin_lockout" | "pending_pin" | "round_approval" | "bill_requested" | "open_after_closing";
   id: UUID;
   table_id: UUID;
   table_number: string;

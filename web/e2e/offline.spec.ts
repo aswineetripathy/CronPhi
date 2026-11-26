@@ -128,3 +128,27 @@ test("waiter: Reconnecting… banner with the data's age while the connection is
   await expect(page.getByText(/Reconnecting/)).toHaveCount(0, { timeout: 30_000 });
   await ctx.close();
 });
+
+test("guest: a table confirmed while the phone is still connecting opens anyway (no missed event)", async ({ browser }) => {
+  const s = seed();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+  const page = await ctx.newPage();
+  const waiter = await waiterAuth(s.apiWaiterPhone, s.apiWaiterPin);
+  // Hold the live connection open but not yet subscribed, as on a slow network.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.routeWebSocket(/\/ws(\?|$)/, async (ws) => {
+    await gate;
+    ws.connectToServer();
+  });
+  await page.goto(`/t/${s.qrT10}`);
+  await page.getByRole("button", { name: "Request table" }).click();
+  await expect(page.getByRole("heading", { name: "Waiting for staff to confirm your table" })).toBeVisible();
+  // The waiter confirms in that gap: no event can reach the phone for it.
+  const fl = await call<{ seat_requests: { id: string; table_number: string }[] }>("GET", "/api/v1/staff/floor", waiter);
+  await call("POST", `/api/v1/staff/seat-requests/${fl.seat_requests.find((r) => r.table_number === "T10")!.id}/confirm`, waiter, {});
+  release();
+  // Once subscribed, the phone reads the request again and opens the table.
+  await expect(page).toHaveURL(/\/s\/[0-9a-f-]+$/, { timeout: 5_000 });
+  await ctx.close();
+});

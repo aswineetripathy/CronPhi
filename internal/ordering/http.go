@@ -49,6 +49,44 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/staff/order-items/serve", identity.Guard(floorStaff, h.serve))
 	mux.Handle("POST /api/v1/staff/order-items/{id}/void", identity.Guard(floorStaff, h.void))
 	mux.Handle("GET /api/v1/staff/managers", identity.Guard(floorStaff, h.managers))
+	mux.Handle("POST /api/v1/staff/orders/{id}/approve", identity.Guard(floorStaff, h.approveRound))
+	mux.Handle("POST /api/v1/staff/orders/{id}/reject", identity.Guard(floorStaff, h.rejectRound))
+}
+
+// approveRound: POST /staff/orders/{id}/approve — a guest round placed after Request bill (B-04).
+func (h *Handlers) approveRound(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	p := principal(r)
+	out, err := h.svc.ApproveRound(r.Context(), p.OutletID, id, p.StaffID)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+type rejectRequest struct {
+	Reason string `json:"reason" validate:"max=200"`
+}
+
+func (h *Handlers) rejectRound(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var req rejectRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		return err
+	}
+	p := principal(r)
+	if err := h.svc.RejectRound(r.Context(), p.OutletID, id, p.StaffID, req.Reason); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 type serveRequest struct {
@@ -135,6 +173,7 @@ func (h *Handlers) quote(w http.ResponseWriter, r *http.Request) error {
 
 type guestOrderRequest struct {
 	Items []CartLine `json:"items" validate:"required,min=1,max=50,dive"`
+	Tags  []string   `json:"tags,omitempty" validate:"max=10,dive,required,max=30"`
 	PIN   string     `json:"pin" validate:"omitempty,len=4,numeric"`
 }
 
@@ -168,7 +207,7 @@ func (h *Handlers) placeGuest(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	res, err := h.svc.PlaceGuestOrder(r.Context(), p.OutletID, id, p.DeviceID, key, Cart{Items: req.Items})
+	res, err := h.svc.PlaceGuestOrder(r.Context(), p.OutletID, id, p.DeviceID, key, Cart{Items: req.Items, Tags: req.Tags})
 	if err != nil {
 		return err
 	}
@@ -205,7 +244,7 @@ func (h *Handlers) placeStaff(w http.ResponseWriter, r *http.Request) error {
 func writePlaced(w http.ResponseWriter, res PlaceResult) {
 	status := http.StatusCreated
 	switch {
-	case res.Status == ResultPINRequired:
+	case res.Status == ResultPINRequired, res.Status == ResultAwaitingApproval:
 		status = http.StatusAccepted
 	case res.Replayed:
 		status = http.StatusOK

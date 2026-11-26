@@ -3,6 +3,8 @@ package outlet
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/aswineetripathy/cronphi/internal/platform/httpx"
 )
@@ -21,7 +23,12 @@ type Settings struct {
 	TablePinRegenAttempts int `json:"table_pin_regen_attempts" validate:"min=5,max=100"`
 	// Local closing time (HH:MM); managers get the list of open sessions then (10.5).
 	ClosingTime string `json:"closing_time" validate:"required"`
+	// Dietary preference tags guests can put on a round or a line (C-24), e.g. "Jain".
+	DietaryTags []string `json:"dietary_tags" validate:"max=20,dive,required,max=30"`
 }
+
+// DefaultDietaryTags are offered until an admin changes the list (C-24 names these examples).
+var DefaultDietaryTags = []string{"Jain", "No onion", "No garlic", "No egg"}
 
 func DefaultSettings() Settings {
 	return Settings{
@@ -32,6 +39,7 @@ func DefaultSettings() Settings {
 		PinLockoutMinutes:        5,
 		TablePinRegenAttempts:    15,
 		ClosingTime:              "23:00",
+		DietaryTags:              slices.Clone(DefaultDietaryTags),
 	}
 }
 
@@ -56,6 +64,22 @@ func (s *Settings) Validate() error {
 	}
 	if !hhmm.MatchString(s.ClosingTime) {
 		return httpx.FieldError("closing_time", "must be a time of day as HH:MM (24 h)")
+	}
+	if s.DietaryTags == nil {
+		s.DietaryTags = []string{}
+	}
+	seen := map[string]bool{}
+	for i, t := range s.DietaryTags {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			return httpx.FieldError("dietary_tags", "tags can't be blank")
+		}
+		k := strings.ToLower(t)
+		if seen[k] {
+			return httpx.FieldError("dietary_tags", "“"+t+"” is listed twice")
+		}
+		seen[k] = true
+		s.DietaryTags[i] = t
 	}
 	return nil
 }

@@ -49,8 +49,8 @@ export const guest = {
   setAllergies: (id: string, allergies: string) => guestApi.put<SessionView>(`/api/v1/guest/sessions/${enc(id)}/allergies`, { allergies }),
   menu: () => guestApi.get<Menu>("/api/v1/menu"),
   quote: (id: string, items: CartLineInput[]) => guestApi.post<Quote>(`/api/v1/guest/sessions/${enc(id)}/orders/quote`, { items }),
-  place: (id: string, items: CartLineInput[], key: string, pin?: string) =>
-    guestApi.post<PlaceResult>(`/api/v1/guest/sessions/${enc(id)}/orders`, pin ? { items, pin } : { items }, { idempotencyKey: key }),
+  place: (id: string, items: CartLineInput[], key: string, pin?: string, round?: { tags?: string[] }) =>
+    guestApi.post<PlaceResult>(`/api/v1/guest/sessions/${enc(id)}/orders`, { items, ...round, ...(pin ? { pin } : {}) }, { idempotencyKey: key }),
   finalBill: (id: string) => guestApi.get<BillDoc>(`/api/v1/guest/sessions/${enc(id)}/bill`),
   serviceRequest: (id: string, kind: "call_waiter" | "bill") =>
     guestApi.post<{ merged: boolean }>(`/api/v1/guest/sessions/${enc(id)}/service-requests`, { kind }),

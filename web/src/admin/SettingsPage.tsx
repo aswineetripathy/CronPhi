@@ -33,7 +33,9 @@ export function SettingsPage() {
     const v = f.settings[k] as number;
     return Number.isInteger(v) && v >= lo && v <= hi;
   });
-  const ok = f.name.trim() && gstinOk && f.timezone.trim() && /^\d{2}:\d{2}$/.test(f.settings.closing_time) && numbersOk;
+  const tags = f.settings.dietary_tags ?? [];
+  const tagsOk = tags.length <= 20 && tags.every((t) => t.trim() && t.trim().length <= 30) && new Set(tags.map((t) => t.trim().toLowerCase())).size === tags.length;
+  const ok = tagsOk && f.name.trim() && gstinOk && f.timezone.trim() && /^\d{2}:\d{2}$/.test(f.settings.closing_time) && numbersOk;
 
   return (
     <main className="page stack">
@@ -78,6 +80,8 @@ export function SettingsPage() {
           </div>
         </section>
 
+        <DietaryTags tags={f.settings.dietary_tags ?? []} onChange={(dietary_tags) => setS({ dietary_tags })} />
+
         <section className="card stack" aria-labelledby="l-h">
           <h2 id="l-h">Service and security limits</h2>
           <div className="field">
@@ -114,5 +118,57 @@ export function SettingsPage() {
         </button>
       </form>
     </main>
+  );
+}
+
+/** C-24: the dietary preference tags guests can put on an order or a dish (e.g. Jain, No garlic). */
+function DietaryTags({ tags, onChange }: { tags: string[]; onChange: (t: string[]) => void }) {
+  const [draft, setDraft] = useState("");
+  const d = draft.trim();
+  const dup = tags.some((t) => t.trim().toLowerCase() === d.toLowerCase());
+  const add = () => {
+    if (!d || dup || d.length > 30 || tags.length >= 20) return;
+    onChange([...tags, d]);
+    setDraft("");
+  };
+  return (
+    <section className="card stack" aria-labelledby="dt-h">
+      <h2 id="dt-h">Dietary preferences</h2>
+      <p className="small muted">Guests can tap these on a dish or on the whole order; the kitchen sees them on the ticket. Up to 20.</p>
+      {tags.length === 0 && <p className="small">None: guests won’t see dietary preference options.</p>}
+      <ul className="tag-list">
+        {tags.map((t) => (
+          <li key={t}>
+            <span className="diet-tag">{t}</span>
+            <button type="button" className="btn-link" onClick={() => onChange(tags.filter((x) => x !== t))}>
+              Remove<span className="sr-only"> {t}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="row">
+        <label htmlFor="newtag" className="sr-only">
+          New dietary preference
+        </label>
+        <input
+          id="newtag"
+          maxLength={30}
+          placeholder="e.g. Satvik"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+          style={{ maxWidth: 240 }}
+        />
+        <button type="button" disabled={!d || dup || tags.length >= 20} onClick={add}>
+          Add preference
+        </button>
+        {dup && <span className="small" style={{ color: "var(--danger)" }}>Already listed</span>}
+      </div>
+    </section>
   );
 }

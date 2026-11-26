@@ -9,8 +9,8 @@ SELECT * FROM orders WHERE outlet_id = $1 AND id = $2;
 
 -- name: CreateOrder :one
 INSERT INTO orders (outlet_id, session_id, round_no, source, placed_by_device, placed_by_staff, status,
-                    idempotency_key, request_hash, confirmed_at, expires_at, allergies_snapshot)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                    idempotency_key, request_hash, confirmed_at, expires_at, allergies_snapshot, tags)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING *;
 
 -- name: ConfirmPendingOrder :one
@@ -24,8 +24,8 @@ SELECT (COALESCE(max(round_no), 0) + 1)::int FROM orders WHERE session_id = $1;
 
 -- name: InsertOrderItem :one
 INSERT INTO order_items (outlet_id, order_id, menu_item_id, name_snapshot, unit_price, qty, tax_class_id,
-                         tax_rate_bp, prep_minutes_snapshot, note, status, sent_at, line_no)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                         tax_rate_bp, prep_minutes_snapshot, note, status, sent_at, line_no, tags)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 RETURNING *;
 
 -- name: InsertOrderItemModifier :exec
@@ -74,8 +74,9 @@ WHERE session_id = $1 AND placed_by_device = $2 AND status = 'pending_pin' AND i
 RETURNING *;
 
 -- name: ExpireSessionPendingOrders :many
+-- On close: rounds still waiting for a PIN or for the waiter's approval (B-04) never happen.
 UPDATE orders SET status = 'expired'
-WHERE session_id = $1 AND status = 'pending_pin'
+WHERE session_id = $1 AND status IN ('pending_pin','pending_approval')
 RETURNING *;
 
 -- name: CountPendingPinOrders :many
@@ -99,5 +100,39 @@ SELECT COALESCE(sum(amount), 0)::bigint FROM payments WHERE session_id = $1;
 
 -- name: ExpireSessionPendingOrdersForDevice :many
 UPDATE orders SET status = 'expired'
-WHERE session_id = $1 AND placed_by_device = $2 AND status = 'pending_pin'
+WHERE session_id = $1 AND placed_by_device = $2 AND status IN ('pending_pin','pending_approval')
 RETURNING *;
+
+-- ------------------------------------------------------------ round approval (B-04)
+
+-- name: AwaitApproval :one
+-- A round that waited for the PIN, after Request bill, now waits for the waiter instead.
+UPDATE orders SET status = 'pending_approval', expires_at = NULL
+WHERE id = $1 AND status = 'pending_pin'
+RETURNING *;
+
+-- name: ApproveOrder :one
+UPDATE orders
+SET status = 'confirmed', round_no = $2, confirmed_at = now(), allergies_snapshot = $3,
+    decided_by = $4, decided_at = now()
+WHERE id = $1 AND status = 'pending_approval'
+RETURNING *;
+
+-- name: RejectOrder :one
+UPDATE orders
+SET status = 'rejected', decided_by = $2, decided_at = now(), reject_reason = $3
+WHERE id = $1 AND status = 'pending_approval'
+RETURNING *;
+
+-- name: SendOrderItems :exec
+UPDATE order_items SET status = 'sent', sent_at = now() WHERE order_id = $1 AND status = 'pending';
+
+-- name: ListUnavailableInOrder :many
+-- What can no longer be made: dishes and options marked unavailable or removed since the guest ordered.
+SELECT oi.name_snapshot::text AS name FROM order_items oi JOIN menu_items mi ON mi.id = oi.menu_item_id
+WHERE oi.order_id = $1 AND (NOT mi.available OR mi.archived_at IS NOT NULL)
+UNION
+SELECT (oi.name_snapshot || ': ' || m.name_snapshot)::text FROM order_item_modifiers m
+JOIN order_items oi ON oi.id = m.order_item_id JOIN modifiers mm ON mm.id = m.modifier_id
+WHERE oi.order_id = $1 AND (NOT mm.available OR mm.archived_at IS NOT NULL)
+ORDER BY 1;

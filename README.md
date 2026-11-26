@@ -3,7 +3,8 @@
 The table-ordering system described in [PRD.md](PRD.md): a Go backend (a modular monolith on
 PostgreSQL) and React front-ends for guests, waiters and the kitchen. Phases 0 (Foundations),
 1 (floor and ordering), 2 (kitchen and billing), 3 (hardening) and **5 (P1 features)** are built (PRD
-§11.1), along with the **admin console**. Phase 4 is the pilot, which is operational.
+§11.1), along with the **admin console** and **every remaining P1 requirement** (see [Remaining P1
+features](#remaining-p1-features)). Phase 4 is the pilot, which is operational.
 
 ## Admin console
 
@@ -19,7 +20,8 @@ admin role are refused even if they're signed in on the waiter app.
 | Staff | A-04 | Add staff with roles. Waiters, chefs and managers get a 6-digit PIN; admins get a password and an authenticator secret (with an "open in authenticator" link). Secrets are shown **once**. Edit roles, deactivate (signs them out everywhere), new PIN, set password, reset 2FA. Locked accounts are flagged. You can't remove your own admin access |
 | Devices | A-05 | Register kitchen screens and shared devices; the token is shown once and pasted into `/kds`; revoking disconnects at once |
 | Reports | A-07 | The five reports for any date range in the outlet's time zone, on screen (money in rupees, times as m:ss, totals) or as CSV |
-| Settings | A-06 | Name, address and GSTIN (printed on bills), time zone, bill rounding, closing time, and the seat-request, PIN-expiry and lockout limits, each checked against its allowed range |
+| Audit log | A-08 | Every change, who made it and from which device, filtered by date, table, staff member and action (or a whole family, e.g. every "order item" action); 100 per page with "Show older", each entry expandable to its full before/after record. Read-only |
+| Settings | A-06 | Name, address and GSTIN (printed on bills), time zone, bill rounding, closing time, the seat-request, PIN-expiry and lockout limits (each checked against its allowed range), and the **dietary preference tags** guests can use (C-24) |
 | Training | §11.1 Phase 3 | Set up or reset training mode; the trainee PINs and kitchen token are shown once |
 
 Deleting a dish, category, table or area archives it: past orders and bills keep their copies.
@@ -46,7 +48,7 @@ A second test checks that a signed-in manager is refused.
 | **Split bill (W-44)** | **Equally** (what is still due, in N shares) or **by item** (every line assigned to a share; each share carries its own tax and a proportional part of the discount and round-off). Shares always add up to the paisa (2,000 randomized bills tested). The table screen keeps the plan and ticks off each share as it's paid. One tax invoice stays the legal bill |
 | **Move tables (W-35, §10.5)** | Orders, bill, phones and PIN follow the session; the old table becomes Empty; the guests' screens show the new table number |
 | **Merge tables (W-35)** | Another table's session joins this bill. Its rounds are renumbered after this one's, and its phones (still verified) and allergies move across. It closes without a bill number and points at the merged session, so its phones follow automatically. A table that has already taken payments can't be merged (payments are append-only) |
-| **Call waiter / Request bill (C-42)** | Guest buttons (PIN-verified phones); taps within 60 s merge; the waiter gets a sound alert, a "Calling" badge and a Needs-action entry, and marks it Done. Request bill pauses guest ordering (section 4); the waiter can **Resume ordering** or request the bill on the table's behalf |
+| **Call waiter / Request bill (C-42)** | Guest buttons (PIN-verified phones); taps within 60 s merge; the waiter gets a sound alert, a "Calling" badge and a Needs-action entry, and marks it Done. After Request bill, new guest rounds wait for the waiter's approval (B-04, below); the waiter can **Resume ordering** or request the bill on the table's behalf |
 | **Reports (A-07)** | `GET /api/v1/admin/reports/{daily-sales, item-sales, voids-discounts, prep-times, table-turns}?from=&to=[&format=csv]`: daily sales with payment methods and unpaid bills, item sales with voids, voids and discounts by staff and approver, average cook and ticket time per dish against its target, and table turns. Dates are in the outlet's time zone; CSV amounts are in rupees |
 
 Tests: `internal/app/phase5_test.go` (every rule above), `internal/billing/calc/split_test.go`
@@ -55,10 +57,39 @@ move, merge with the second phone following, request bill, a 10% discount approv
 PIN, an equal split collected share by share, and close. The new dialogs are in the accessibility
 audit, and every new route is in the authorization matrix.
 
-Other P1 items in the PRD that weren't on the Phase 5 list and aren't built yet: menu search and
-filters (C-13), dietary tags (C-24), floor filters and "My tables" (W-04), table assignment (W-36),
-waiter approval of rounds after Request bill (B-04), multi-screen KDS sync (K-11, which works but
-isn't specifically tested), and the audit log viewer (A-08).
+## Remaining P1 features
+
+The P1 requirements that weren't on the Phase 5 list (migration `00006_p1_more.sql`):
+
+| Requirement | Delivered |
+| --- | --- |
+| **Menu search and filters (C-13)** | Search by name (ignoring case and accents) and **Veg only** / **Vegan only** filters on the guest menu; Veg includes vegan dishes. Shows how many dishes match, with a way back to everything |
+| **Dietary preferences (C-24)** | The outlet's tags (default Jain, No onion, No garlic, No egg; edited in admin Settings, up to 20) come with the menu. Guests, and waiters ordering for them, tap them on a dish, and guests can also put them on the whole order. They're checked against the list (case doesn't matter; repeats are dropped), copied onto the order as text, and shown on the kitchen ticket, the waiter's and guest's rounds. Editing the list refreshes open menus at once and never changes past orders; a cart drops tags that were removed |
+| **Table assignment (W-36)** | **Assign tables** on the waiter app: pick whose tables you're setting, then tap tables. Waiters take and drop their own; a manager sets anyone's, and **New shift** clears every assignment. Floor tiles show who has the table |
+| **Floor filters (W-04)** | **My tables** and per-area filters, remembered on the device. Needs action follows the filter but says how many items are at other tables, with **Show all tables**, so nothing is missed |
+| **Approval after Request bill (B-04)** | A guest round placed after Request bill waits (`pending_approval`): not in the kitchen, not on the bill. The waiter gets an alert, a badge and a Needs-action entry, and **Approves** it (it becomes the next round; refused if a dish was 86'd meanwhile) or **Declines** it with an optional reason the guest sees. A phone that hasn't entered the PIN still enters it first. The waiter's own orders go straight through; closing the table drops rounds still waiting. This replaces Phase 5's outright pause: section 4 says guest ordering is paused, and B-04 says how |
+| **Audit log viewer (A-08)** | See [Admin console](#admin-console). Each entry's table comes from what it refers to (table, session, order, item, payment, discount, request); for a session that later moved, that's its current table |
+| **Two kitchen screens (K-11)** | Already worked; now tested: every item, drinks included, reaches both screens, and a Start on one shows on the other at once |
+
+Reservation details on Reserved tables (W-14) were built in Phase 1.
+
+Tests: `internal/app/p1more_test.go` covers every rule above:
+- approve and decline, retries, 86'd dishes, the PIN step first, waiter orders, and closing the table
+- tags in the outlet's spelling, unknown tags, live list changes, and past orders kept as they were
+- who may assign whom, and clearing for a new shift
+- audit filters, paging without gaps or repeats, and bad input
+- two kitchen screens in sync
+
+`web/lib` unit tests check that untagged carts keep their idempotency key. `web/e2e/p1-more.spec.ts`
+drives all of it in the browser:
+- search and filters
+- a Jain dish in a "No egg" order, shown on the kitchen screen
+- assigning T9 and filtering to My tables
+- Request bill, then one round approved and one declined
+- adding a tag in admin and seeing it on the guest's open menu
+- the audit log filtered by table and action
+
+Every new screen is in the accessibility audit, and every new route is in the authorization matrix.
 
 ## Phase 3 status (hardening)
 
@@ -322,6 +353,10 @@ response back, with `Idempotent-Replayed: true`.
 | `POST /api/v1/staff/sessions/{id}/move` (`table_id`), `POST …/merge` (`from_session_id`), `POST …/bill-requested` (`requested`), `POST /api/v1/staff/service-requests/{id}/resolve` | Waiter, manager |
 | `POST /api/v1/guest/sessions/{id}/service-requests` (`kind: call_waiter or bill`) | PIN-verified guest |
 | `GET /api/v1/admin/reports/{name}?from=&to=&format=csv` | Admin |
+| `POST /api/v1/staff/orders/{id}/approve`, `POST /api/v1/staff/orders/{id}/reject` (`reason`) | Waiter, manager |
+| `GET /api/v1/staff/floor-staff`, `POST /api/v1/staff/assignments` (`table_ids`, `staff_id` or null) | Waiter (own tables only), manager |
+| `POST /api/v1/staff/assignments/clear` | Manager |
+| `GET /api/v1/admin/audit?from=&to=&table_id=&staff_id=&action=&before=`, `GET /api/v1/admin/audit/actions` | Admin |
 | `GET /api/v1/staff/auth/training` (the training outlet for the login switch), `GET /api/v1/admin/training`, `POST /api/v1/admin/training/reset` | Anyone / Admin |
 | `GET /ws?since=<seq>`, `GET /api/v1/events?since=<seq>` | Staff, KDS, guest |
 | `GET /healthz`, `GET /readyz`; Prometheus on `METRICS_ADDR` | — |
@@ -339,16 +374,19 @@ can log in without a code, but then gets a token without admin rights.
 
 ### Placing an order
 
-`POST /api/v1/guest/sessions/{id}/orders` with `{"items":[{"menu_item_id","qty","modifier_ids","note","price_version"}]}`:
+`POST /api/v1/guest/sessions/{id}/orders` with `{"items":[{"menu_item_id","qty","modifier_ids","note","price_version","tags"?}],"tags"?}`
+(`tags`: dietary preferences from the menu's `dietary_tags`, per line and for the whole round):
 
 | Response | Meaning |
 | --- | --- |
 | 201 `{"status":"confirmed","order":{…}}` | Sent to the kitchen and on the bill |
 | 200 `{"status":"confirmed","replayed":true}` | A retry of an order already confirmed under this `Idempotency-Key` |
 | 202 `{"status":"pin_required","order":{…}}` | This device isn't verified yet: show the PIN pad, then send the same request with `"pin"` and the **same** key |
+| 202 `{"status":"awaiting_approval","order":{…}}` | The bill was requested, so the round waits for a waiter (B-04); `order.confirmed` or `order.rejected` follows |
 | 422 `pin_incorrect` (`details.attempts_left`) · 423 `pin_locked` (`Retry-After`) | Wrong PIN · device locked |
-| 422 `order_rejected` (`details.lines[]`: `item_unavailable`, `price_changed`, `invalid_modifiers`) | Fix the highlighted lines and resubmit with a new key |
-| 409 `order_expired` | The order waited too long for the PIN; resubmit with a new key |
+| 422 `order_rejected` (`details.lines[]`: `item_unavailable`, `price_changed`, `invalid_modifiers`, `invalid_tags`) | Fix the highlighted lines and resubmit with a new key |
+| 400 `validation_failed` (`tags`) | A round tag the outlet no longer offers |
+| 409 `order_expired` · 409 `round_rejected` | The order waited too long for the PIN · a waiter declined it; resubmit with a new key |
 
 The order endpoints enforce `Idempotency-Key` inside their own transaction (the generic middleware
 skips them), so a double tap or network retry never creates a second order or ticket.
@@ -392,6 +430,9 @@ Event types so far:
 | `session.closed` (bill number, total) | staff, kitchen, session, device |
 | `session.moved`, `session.merged` | staff, kitchen, session |
 | `session.status_changed` (bill requested / resumed), `service_request.created` · `.resolved`, `discount.applied` | staff, session |
+| `order.pending_approval` | staff, device |
+| `order.rejected` (reason) | staff, session, device |
+| `tables.assigned` | staff |
 
 Clients store the highest `seq` they have applied, ignore anything at or below it, and reconnect
 with `?since=<seq>` after any close.

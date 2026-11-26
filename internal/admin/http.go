@@ -15,6 +15,7 @@ func NewHandlers(s *Service) *Handlers { return &Handlers{svc: s} }
 
 func (h *Handlers) Register(mux *http.ServeMux) {
 	admin := identity.Admin()
+	h.registerAudit(mux)
 	mux.Handle("GET /api/v1/admin/settings", identity.Guard(admin, h.getSettings))
 	mux.Handle("PATCH /api/v1/admin/settings", identity.Guard(admin, h.updateSettings))
 
