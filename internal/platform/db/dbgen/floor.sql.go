@@ -1360,6 +1360,21 @@ func (q *Queries) ResolveSeatRequest(ctx context.Context, arg ResolveSeatRequest
 	return i, err
 }
 
+const sessionHasFoodWaiting = `-- name: SessionHasFoodWaiting :one
+SELECT EXISTS (
+  SELECT 1 FROM order_items oi JOIN orders o ON o.id = oi.order_id
+  WHERE o.session_id = $1 AND o.status = 'confirmed' AND oi.status IN ('sent', 'preparing', 'ready')
+)::bool AS waiting
+`
+
+// Play Game G-01: any of the table's confirmed dishes still Sent, Preparing or Ready.
+func (q *Queries) SessionHasFoodWaiting(ctx context.Context, sessionID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, sessionHasFoodWaiting, sessionID)
+	var waiting bool
+	err := row.Scan(&waiting)
+	return waiting, err
+}
+
 const setSessionAllergies = `-- name: SetSessionAllergies :one
 UPDATE table_sessions SET allergies = $2 WHERE id = $1 RETURNING id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into
 `

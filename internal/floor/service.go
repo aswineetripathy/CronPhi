@@ -26,6 +26,8 @@ type Service struct {
 	baseURL   string
 	sealer    *crypto.Sealer // session PINs at rest (AES-GCM)
 	lookupKey []byte         // HMAC key for PIN uniqueness lookups
+	// GamesConfigured: a game server is set up (GAME_TICKET_KEY), so PLAY GAME can be offered.
+	GamesConfigured bool
 }
 
 func NewService(d *db.DB, publicBaseURL string, sealer *crypto.Sealer, lookupKey []byte) *Service {
@@ -436,6 +438,10 @@ type GuestTable struct {
 	SessionActive bool      `json:"session_active"`
 	// SessionID lets a guest at a table that already has a session join it (C-05).
 	SessionID *uuid.UUID `json:"session_id"`
+	// Games: PLAY GAME is offered on the table page too, so another person at the table can join
+	// and play (after the table PIN). Same rule as the My orders button (Play Game G-01, G-04):
+	// games on, and a dish on its way. It says nothing else about the table's orders.
+	Games bool `json:"games"`
 }
 
 func (s *Service) GuestTableByCode(ctx context.Context, outletID uuid.UUID, code string) (GuestTable, error) {
@@ -454,6 +460,17 @@ func (s *Service) GuestTableByCode(ctx context.Context, outletID uuid.UUID, code
 		out.SessionActive, out.SessionID = true, &sess.ID
 	case !db.IsNotFound(err):
 		return GuestTable{}, err
+	}
+	if out.SessionActive && s.GamesConfigured {
+		st, err := Settings(ctx, q, outletID)
+		if err != nil {
+			return GuestTable{}, err
+		}
+		if st.GamesEnabled {
+			if out.Games, err = q.SessionHasFoodWaiting(ctx, sess.ID); err != nil {
+				return GuestTable{}, err
+			}
+		}
 	}
 	return out, nil
 }

@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Frame, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { call, newGuest, orderCola, seat, waiterAuth } from "./api";
+import { call, newGuest, orderCola, seat, sharedWaiterAuth as waiterAuth } from "./api";
 import type { Seed } from "./global-setup";
 
 // Play Game While You Wait, through the real guest app and the real Godot build: two guests at
@@ -97,7 +97,7 @@ async function seatedGuest(qr: string, waiter: string, key: string) {
   const { sid, pin } = await seat(qr, token, waiter);
   opened.push({ sid, waiter });
   await orderCola(token, sid, pin, key);
-  return { token, sid };
+  return { token, sid, pin };
 }
 
 async function phone(browser: import("@playwright/test").Browser, token: string, sid: string, table: string) {
@@ -296,5 +296,55 @@ test("PLAY GAME only shows while food is on its way, and only for a verified pho
   await p.goto(`/s/${sid}/orders`);
   await expect(p.getByRole("heading", { name: "Orders" })).toBeVisible();
   await expect(p.getByRole("link", { name: /PLAY GAME/ })).toHaveCount(0);
+  await ctx.close();
+  // Nor on the table page for someone else scanning the QR code: nothing is on its way yet.
+  const other = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+  const q = await other.newPage();
+  await q.goto(`/t/${s.qrT12}`);
+  await expect(q.getByRole("button", { name: "Join this table" })).toBeVisible();
+  await expect(q.getByRole("button", { name: /PLAY GAME/ })).toHaveCount(0);
+  await other.close();
+});
+
+test("PLAY GAME on the table page: a friend at the table scans the QR, enters the PIN and plays", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const s = seed();
+  const waiter = await waiterAuth(s.apiWaiterPhone, s.apiWaiterPin);
+  const a = await seatedGuest(s.qrT12, waiter, "table-play");
+
+  // A new phone (nothing stored) scans T12's QR code: the table is ordering, food is on its way.
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+  const p = await ctx.newPage();
+  await p.goto(`/t/${s.qrT12}`);
+  await expect(p.getByRole("button", { name: "Join this table" })).toBeVisible();
+  const play = p.getByRole("button", { name: /PLAY GAME/ });
+  await expect(play).toBeVisible();
+  expect((await new AxeBuilder({ page: p }).withTags(TAGS).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+
+  // PLAY GAME asks for the table PIN (only verified phones may play, PRD 7.2), with tries left.
+  await play.click();
+  const pad = p.getByRole("dialog", { name: "Enter the table PIN" });
+  await expect(pad).toBeVisible();
+  const wrong = a.pin === "9753" ? "9754" : "9753";
+  for (const d of wrong) await pad.getByRole("button", { name: d, exact: true }).click();
+  await expect(pad.getByRole("alert")).toContainText("4 attempts left");
+  for (const d of a.pin) await pad.getByRole("button", { name: d, exact: true }).click();
+
+  // Straight into the games hub for this table; the waiter sees a second verified phone.
+  await expect(p).toHaveURL(new RegExp(`/s/${a.sid}/play$`));
+  await expect(p.getByLabel("Your nickname")).toHaveValue("Guest T12");
+  const ses = await call<{ session: { devices: { verified: boolean }[] } }>("GET", `/api/v1/staff/sessions/${a.sid}`, waiter);
+  expect(ses.session.devices.filter((d) => d.verified)).toHaveLength(2);
+  if (built) {
+    await p.getByLabel("Your nickname").fill("Kabir");
+    await p.getByRole("button", { name: "Let's play" }).click();
+    const f = await gameFrame(p);
+    await until(f, (x) => x.screen === "home", "Kabir reaches the games home", 60_000);
+  }
+  // Coming back to the table page, an already verified phone goes straight to the games.
+  await p.goto(`/t/${s.qrT12}`);
+  await p.getByRole("button", { name: /PLAY GAME/ }).click();
+  await expect(p).toHaveURL(new RegExp(`/s/${a.sid}/play$`));
+  await expect(p.getByRole("dialog", { name: "Enter the table PIN" })).toHaveCount(0);
   await ctx.close();
 });

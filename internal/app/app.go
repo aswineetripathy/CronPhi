@@ -60,6 +60,7 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	a.Floor = floor.NewService(d, cfg.PublicBaseURL, sealer, cfg.LookupKey)
 	a.Orders = ordering.NewService(d, a.Floor)
 	a.Orders.GamesConfigured = cfg.GameTicketKey != nil
+	a.Floor.GamesConfigured = cfg.GameTicketKey != nil
 	a.Kitchen = kitchen.NewService(d, a.Orders)
 	a.Billing = billing.NewService(d)
 

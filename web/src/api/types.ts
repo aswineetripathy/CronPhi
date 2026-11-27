@@ -74,6 +74,8 @@ export interface GuestTable {
   state: TableState;
   session_active: boolean;
   session_id: UUID | null;
+  /** PLAY GAME can be offered on the table page (games on, a dish on its way). */
+  games: boolean;
 }
 
 export interface PickerArea {

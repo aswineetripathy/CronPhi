@@ -42,6 +42,9 @@ export const guest = {
     guestApi.post<SeatRequest>("/api/v1/guest/seat-requests", body),
   seatRequest: (id: string) => guestApi.get<SeatRequest>(`/api/v1/guest/seat-requests/${enc(id)}`),
   join: (sessionId: string) => guestApi.post<{ session: SessionView; verified: boolean }>(`/api/v1/guest/sessions/${enc(sessionId)}/join`),
+  /** The table PIN without placing an order (to play a game from the table page). */
+  verify: (sessionId: string, pin: string) =>
+    guestApi.post<{ verified: boolean }>(`/api/v1/guest/sessions/${enc(sessionId)}/verify`, { pin }),
   session: (id: string) => guestApi.get<GuestSession>(`/api/v1/guest/sessions/${enc(id)}`),
   outlet: () => guestApi.get<{ name: string }>("/api/v1/outlet"),
   setAllergies: (id: string, allergies: string) => guestApi.put<SessionView>(`/api/v1/guest/sessions/${enc(id)}/allergies`, { allergies }),

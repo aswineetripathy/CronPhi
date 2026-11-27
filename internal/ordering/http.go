@@ -42,6 +42,7 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 
 	mux.Handle("POST /api/v1/guest/sessions/{id}/orders/quote", identity.Guard(guest, h.quote))
 	mux.Handle("POST /api/v1/guest/sessions/{id}/orders", identity.Guard(guest, h.placeGuest))
+	mux.Handle("POST /api/v1/guest/sessions/{id}/verify", identity.Guard(guest, h.verifyGuest))
 	mux.Handle("GET /api/v1/guest/sessions/{id}", identity.Guard(guest, h.guestSession))
 
 	mux.Handle("GET /api/v1/staff/sessions/{id}", identity.Guard(floorStaff, h.staffSession))
@@ -177,6 +178,44 @@ type guestOrderRequest struct {
 	PIN   string     `json:"pin" validate:"omitempty,len=4,numeric"`
 }
 
+type verifyRequest struct {
+	PIN string `json:"pin" validate:"required,len=4,numeric"`
+}
+
+// verifyGuest: POST /guest/sessions/{id}/verify — the table PIN without an order, for a phone that
+// joined the table to play a game (Play Game 6.2 needs a verified device). Same rules as the PIN at
+// the first order: per-device lockout, table-wide regeneration and the per-IP limit (10.2).
+func (h *Handlers) verifyGuest(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathUUID(r, "id")
+	if err != nil {
+		return err
+	}
+	var req verifyRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		return err
+	}
+	if err := h.checkPIN(r, id, req.PIN); err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"verified": true})
+	return nil
+}
+
+// checkPIN verifies the device with pin, counting wrong PINs against the caller's IP.
+func (h *Handlers) checkPIN(r *http.Request, sessionID uuid.UUID, pin string) error {
+	p := principal(r)
+	ip := httpx.ClientIP(r.Context()).String()
+	if blocked, retry := h.pinFailuresByIP.Blocked(ip); blocked {
+		return httpx.TooManyRequests(retry)
+	}
+	err := h.svc.VerifyDevice(r.Context(), p.OutletID, sessionID, p.DeviceID, pin)
+	var he *httpx.Error
+	if errors.As(err, &he) && (he.Code == "pin_incorrect" || he.Code == "pin_locked") {
+		h.pinFailuresByIP.Allow(ip)
+	}
+	return err
+}
+
 func (h *Handlers) placeGuest(w http.ResponseWriter, r *http.Request) error {
 	id, err := httpx.PathUUID(r, "id")
 	if err != nil {
@@ -195,15 +234,7 @@ func (h *Handlers) placeGuest(w http.ResponseWriter, r *http.Request) error {
 	}
 	p := principal(r)
 	if req.PIN != "" {
-		ip := httpx.ClientIP(r.Context()).String()
-		if blocked, retry := h.pinFailuresByIP.Blocked(ip); blocked {
-			return httpx.TooManyRequests(retry)
-		}
-		if err := h.svc.VerifyDevice(r.Context(), p.OutletID, id, p.DeviceID, req.PIN); err != nil {
-			var he *httpx.Error
-			if errors.As(err, &he) && (he.Code == "pin_incorrect" || he.Code == "pin_locked") {
-				h.pinFailuresByIP.Allow(ip)
-			}
+		if err := h.checkPIN(r, id, req.PIN); err != nil {
 			return err
 		}
 	}

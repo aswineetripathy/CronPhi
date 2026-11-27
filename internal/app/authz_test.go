@@ -56,6 +56,7 @@ var matrix = map[string][]string{
 	"PUT /api/v1/guest/sessions/{id}/allergies":     guestOnly,
 	"POST /api/v1/guest/sessions/{id}/orders/quote": guestOnly,
 	"POST /api/v1/guest/sessions/{id}/orders":       guestOnly,
+	"POST /api/v1/guest/sessions/{id}/verify":       guestOnly,
 	"GET /api/v1/guest/sessions/{id}":               guestOnly,
 	"GET /api/v1/guest/sessions/{id}/bill":          guestOnly,
 	"GET /api/v1/guest/sessions/{id}/bill.pdf":      guestOnly,

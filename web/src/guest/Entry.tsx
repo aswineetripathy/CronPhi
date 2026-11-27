@@ -6,6 +6,8 @@ import { ErrorAlert } from "../components/ui";
 import { clearStoredSession, getStoredSession, setStoredSession } from "../lib/device";
 import { useDebounced, useLive } from "../live/useLive";
 import { ensureDevice, guest, guestProtocolAuth } from "./api";
+import { ArrowIcon, Zigzag } from "./icons";
+import { PinPad } from "./PinPad";
 
 /** "/" — resume the table this phone is part of, or pick a table (C-02). */
 export function Home() {
@@ -82,6 +84,8 @@ export function TableEntry() {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // PLAY GAME from the table page: join, then the table PIN, then the games hub.
+  const [pin, setPin] = useState<{ sessionId: string; error: string | null; attemptsLeft: number | null; lockedUntil: string | null } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -106,6 +110,44 @@ export function TableEntry() {
       setError(errorMessage(e));
       setBusy(false);
     }
+  };
+
+  const play = async () => {
+    if (!table?.session_id) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const j = await guest.join(table.session_id);
+      setStoredSession({ id: j.session.id, table_number: j.session.table_number });
+      if (j.verified) {
+        nav(`/s/${j.session.id}/play`, { replace: true });
+        return;
+      }
+      setPin({ sessionId: j.session.id, error: null, attemptsLeft: null, lockedUntil: null });
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(false);
+  };
+
+  const verify = async (p: string) => {
+    if (!pin) return;
+    setBusy(true);
+    try {
+      await guest.verify(pin.sessionId, p);
+      nav(`/s/${pin.sessionId}/play`, { replace: true });
+      return;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "pin_incorrect") {
+        setPin({ ...pin, error: e.message, attemptsLeft: Number(e.details.attempts_left ?? 0), lockedUntil: null });
+      } else if (e instanceof ApiError && e.code === "pin_locked") {
+        setPin({ ...pin, error: e.message, attemptsLeft: 0, lockedUntil: String(e.details.locked_until ?? "") || null });
+      } else {
+        setPin(null);
+        setError(errorMessage(e));
+      }
+    }
+    setBusy(false);
   };
 
   const request = async (ev: FormEvent) => {
@@ -155,6 +197,27 @@ export function TableEntry() {
         <button className="btn-primary btn-block" onClick={join} disabled={busy}>
           Join this table
         </button>
+        {table.games && (
+          <section className="g-feature g-play-card" aria-labelledby="play-h">
+            <Zigzag className="g-zig" />
+            <h2 id="play-h">Just here to play?</h2>
+            <p>Join your table&apos;s games while the food is on its way. Ask your waiter for the table PIN.</p>
+            <button className="btn" onClick={play} disabled={busy}>
+              PLAY GAME
+              <ArrowIcon />
+            </button>
+          </section>
+        )}
+        {pin && (
+          <PinPad
+            busy={busy}
+            error={pin.error}
+            attemptsLeft={pin.attemptsLeft}
+            lockedUntil={pin.lockedUntil}
+            onClose={() => setPin(null)}
+            onSubmit={(p) => void verify(p)}
+          />
+        )}
       </main>
     );
   }

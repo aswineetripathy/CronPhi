@@ -176,10 +176,107 @@ func TestGamesUnavailableWithoutConfiguration(t *testing.T) {
 	if gv := guest.must(200, "GET", "/api/v1/guest/sessions/"+sid, nil); gv["games"].(map[string]any)["enabled"] != false {
 		t.Fatal("no PLAY GAME without a ticket key")
 	}
+	if tv := f.guest().must(200, "GET", "/api/v1/guest/tables/"+f.tables["T1"]["qr_code"].(string), nil); tv["games"] != false {
+		t.Fatal("no PLAY GAME on the table page without a ticket key")
+	}
 	if r := guest.do("POST", "/api/v1/guest/sessions/"+sid+"/game-ticket", map[string]any{"nickname": "Asha"}); r.Status != 503 || r.errCode(t) != "games_unavailable" {
 		t.Fatalf("ticket without a key: %d %s", r.Status, r.Body)
 	}
 	if r := f.e.client("").do("GET", "/games/healthz", nil); r.Status != 503 {
 		t.Fatalf("health without a game server: %d", r.Status)
+	}
+}
+
+// PLAY GAME on the table page: another person at the table scans its QR code, joins, enters the
+// table PIN (without ordering) and can play. The button follows the My orders rule (G-01, G-04).
+func TestPlayFromTheTablePage(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	f := newFixture(t, func(c *config.Config) { c.GameTicketKey = priv })
+	w := f.waiter
+	qr := f.tables["T5"]["qr_code"].(string)
+	asha := f.guest()
+	sid, pin := f.seat(t, asha, "T5", 3)
+	friend := f.guest()
+	games := func() bool {
+		t.Helper()
+		tv := friend.must(200, "GET", "/api/v1/guest/tables/"+qr, nil)
+		if tv["session_active"] != true || tv["session_id"] != sid {
+			t.Fatalf("table view %v", tv)
+		}
+		return tv["games"] == true
+	}
+	if games() {
+		t.Fatal("no PLAY GAME before any dish is on its way")
+	}
+	placed := asha.must(201, "POST", "/api/v1/guest/sessions/"+sid+"/orders", map[string]any{"items": []any{f.colaLine(1)}, "pin": pin}, "Idempotency-Key", "tp1")
+	if !games() {
+		t.Fatal("PLAY GAME while a dish is on its way")
+	}
+
+	// The PIN is checked on its own, with the same rules as at the first order.
+	if r := friend.do("POST", "/api/v1/guest/sessions/"+sid+"/verify", map[string]any{"pin": pin}); r.Status != 403 && r.Status != 404 {
+		t.Fatalf("verify before joining: %d %s", r.Status, r.Body)
+	}
+	if j := friend.must(200, "POST", "/api/v1/guest/sessions/"+sid+"/join", nil); j["verified"] != false {
+		t.Fatalf("join %v", j)
+	}
+	if r := friend.do("POST", "/api/v1/guest/sessions/"+sid+"/game-ticket", map[string]any{"nickname": "Kabir"}); r.Status != 403 {
+		t.Fatalf("ticket before the PIN: %d", r.Status)
+	}
+	if r := friend.do("POST", "/api/v1/guest/sessions/"+sid+"/verify", map[string]any{"pin": "12"}); r.Status != 400 {
+		t.Fatalf("malformed PIN: %d", r.Status)
+	}
+	wrong := "9753"
+	if pin == wrong {
+		wrong = "9754"
+	}
+	r := friend.do("POST", "/api/v1/guest/sessions/"+sid+"/verify", map[string]any{"pin": wrong})
+	if r.Status != 422 || r.errCode(t) != "pin_incorrect" || !strings.Contains(string(r.Body), `"attempts_left":4`) {
+		t.Fatalf("wrong PIN: %d %s", r.Status, r.Body)
+	}
+	if v := friend.must(200, "POST", "/api/v1/guest/sessions/"+sid+"/verify", map[string]any{"pin": pin}); v["verified"] != true {
+		t.Fatalf("verify %v", v)
+	}
+	friend.must(200, "POST", "/api/v1/guest/sessions/"+sid+"/verify", map[string]any{"pin": wrong}) // already verified: no-op
+	if tk := friend.must(200, "POST", "/api/v1/guest/sessions/"+sid+"/game-ticket", map[string]any{"nickname": "Kabir"}); tk["table"] != "T5" {
+		t.Fatalf("ticket %v", tk)
+	}
+	// The waiter sees the extra verified phone (PIN-overheard mitigation, 10.5).
+	verified := 0
+	for _, d := range w.must(200, "GET", "/api/v1/staff/sessions/"+sid, nil)["session"].(map[string]any)["devices"].([]any) {
+		if d.(map[string]any)["verified"] == true {
+			verified++
+		}
+	}
+	if verified != 2 {
+		t.Fatalf("verified phones: %d", verified)
+	}
+
+	// Lockout after 5 wrong PINs, exactly as at the first order (C-33).
+	other := f.guest()
+	other.must(200, "POST", "/api/v1/guest/sessions/"+sid+"/join", nil)
+	for i := 0; i < 4; i++ {
+		other.must(422, "POST", "/api/v1/guest/sessions/"+sid+"/verify", map[string]any{"pin": wrong})
+	}
+	if r := other.do("POST", "/api/v1/guest/sessions/"+sid+"/verify", map[string]any{"pin": wrong}); r.Status != 423 || r.errCode(t) != "pin_locked" {
+		t.Fatalf("fifth wrong PIN: %d %s", r.Status, r.Body)
+	}
+	if r := other.do("POST", "/api/v1/guest/sessions/"+sid+"/verify", map[string]any{"pin": pin}); r.Status != 423 {
+		t.Fatalf("locked phone with the right PIN: %d", r.Status)
+	}
+
+	// Nothing on its way any more (voided): the button goes. Games off: it goes too.
+	item := placed["order"].(map[string]any)["items"].([]any)[0].(map[string]any)["id"].(string)
+	w.must(204, "POST", "/api/v1/staff/order-items/"+item+"/void", map[string]any{"reason": "changed mind"})
+	if games() {
+		t.Fatal("no PLAY GAME when nothing is on its way")
+	}
+	asha.must(201, "POST", "/api/v1/guest/sessions/"+sid+"/orders", map[string]any{"items": []any{f.colaLine(1)}}, "Idempotency-Key", "tp2")
+	if !games() {
+		t.Fatal("PLAY GAME again with a new dish on its way")
+	}
+	f.admin.must(200, "PATCH", "/api/v1/admin/settings", map[string]any{"settings": map[string]any{"games_enabled": false}})
+	if games() {
+		t.Fatal("no PLAY GAME when the admin turned games off")
 	}
 }
