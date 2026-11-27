@@ -673,9 +673,17 @@ func TestLoad300Connections(t *testing.T) {
 	}
 	wg.Wait()
 	p95 := percentile(lat, 0.95)
-	t.Logf("%d moves across 50 rooms, all six players updated: p95 %v", len(lat), p95)
-	if p95 > 300*time.Millisecond {
-		t.Fatalf("p95 %v over 300 ms", p95)
+	// PRD 7.1: p95 under 300 ms (a few ms on a normal build). Under the race detector — the main
+	// CI run and make test, on a shared runner with every package's tests in parallel — the same
+	// moves take tens of times longer, so there latency is a regression budget only; CI enforces
+	// the 300 ms target by running this test again without -race.
+	budget := 300 * time.Millisecond
+	if raceDetector {
+		budget = 1500 * time.Millisecond
+	}
+	t.Logf("%d moves across 50 rooms, all six players updated: p95 %v (limit %v)", len(lat), p95, budget)
+	if p95 > budget {
+		t.Fatalf("p95 %v over %v", p95, budget)
 	}
 }
 

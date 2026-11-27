@@ -38,6 +38,8 @@ jobs:
         run: make vuln
       - name: Tests (unit + end-to-end on PostgreSQL 16)
         run: go test -race -count=1 ./...
+      - name: Game server load test without the race detector (Play Game PRD 7.1, p95 under 300 ms)
+        run: go test -count=1 -run TestLoad300Connections -v ./internal/games/server/
       - name: Build
         run: make build
 
