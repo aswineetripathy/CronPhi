@@ -2,6 +2,7 @@ package menu
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -106,8 +107,9 @@ func (s *Service) GetMenu(ctx context.Context, outletID uuid.UUID, includeTax bo
 	if ok && s.now().Sub(c.at) < menuCacheTTL {
 		return c.menu, nil
 	}
-	// Concurrent misses share one build.
-	v, err, _ := s.group.Do(outletID.String(), func() (any, error) {
+	// Concurrent misses share one build, but only within one generation: a request that arrives
+	// after an invalidation must not join a build that read the database before it.
+	v, err, _ := s.group.Do(outletID.String()+"/"+strconv.FormatUint(gen, 10), func() (any, error) {
 		m, err := s.buildMenu(context.WithoutCancel(ctx), outletID, false)
 		if err != nil {
 			return nil, err

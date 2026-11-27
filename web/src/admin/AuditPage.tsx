@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ErrorAlert } from "../components/ui";
 import type { AuditEntry } from "./api";
 import { useAction, useAdmin, useLoad } from "./common";
@@ -6,9 +6,14 @@ import { useAction, useAdmin, useLoad } from "./common";
 // A-08: the audit log, read-only, filtered by table, staff, action and date. Every state change
 // records who did it, from which device, and when (section 2).
 
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/** Today's date (YYYY-MM-DD) in the outlet's time zone, which is how the server reads the dates:
+ *  the browser's own zone can be a different day (an admin abroad, or a UTC machine at night). */
+const today = (timeZone: string) => {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  }
 };
 
 /** "order_item.voided" → "Order item voided". */
@@ -46,10 +51,16 @@ interface Filter {
 export function AuditPage() {
   const api = useAdmin();
   const lists = useLoad(async () => {
-    const [t, s, a] = await Promise.all([api.tables(), api.staff(), api.auditActions()]);
-    return { tables: t.tables, staff: s.staff, actions: a.actions };
+    const [t, s, a, o] = await Promise.all([api.tables(), api.staff(), api.auditActions(), api.settings()]);
+    return { tables: t.tables, staff: s.staff, actions: a.actions, timezone: o.timezone };
   }, [api]);
-  const [f, setF] = useState<Filter>({ from: today(), to: today(), table_id: "", staff_id: "", action: "" });
+  const [f, setF] = useState<Filter>({ from: "", to: "", table_id: "", staff_id: "", action: "" });
+  const outletTz = lists.data?.timezone;
+  useEffect(() => {
+    if (outletTz === undefined) return;
+    const d = today(outletTz);
+    setF((cur) => (cur.from ? cur : { ...cur, from: d, to: d }));
+  }, [outletTz]);
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [next, setNext] = useState<string | undefined>();
   const [tz, setTz] = useState("");

@@ -94,7 +94,9 @@ test("admin console: sign in with 2FA, then menu, tables, staff, devices, settin
 
   await row.getByLabel("Gulab Jamun available").uncheck();
   await expect(row).toContainText("86’d");
-  expect((await find())?.available).toBe(false);
+  // The toggle shows 86'd as soon as it is clicked, before the server has saved it.
+  await expect(row.getByLabel("Gulab Jamun available")).toBeEnabled();
+  await expect.poll(async () => (await find())?.available).toBe(false);
 
   await row.getByRole("button", { name: "Delete Gulab Jamun" }).click();
   await p.getByRole("dialog", { name: "Delete Gulab Jamun?" }).getByRole("button", { name: "Delete" }).click();
