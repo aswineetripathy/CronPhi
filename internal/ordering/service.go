@@ -598,6 +598,15 @@ func (s *Service) GuestSessionView(ctx context.Context, outletID, sessionID, dev
 		b := d.bill()
 		out.Bill = &b
 	}
+	if sv.Status == floor.SessionClosed {
+		// Each round carries its own allergy snapshot; clear those too (10.2). Staff views keep them.
+		for i := range out.Rounds {
+			out.Rounds[i].Allergies = nil
+		}
+		for i := range out.MyPending {
+			out.MyPending[i].Allergies = nil
+		}
+	}
 	return out, nil
 }
 
