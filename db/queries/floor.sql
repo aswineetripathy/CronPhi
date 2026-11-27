@@ -234,3 +234,9 @@ FROM dining_tables t JOIN areas a ON a.id = t.area_id
 WHERE t.outlet_id = $1 AND t.archived_at IS NULL AND a.archived_at IS NULL
 -- Natural order: T1, T2 … T10 (letters first, then the number as a number).
 ORDER BY a.sort, a.name, lower(substring(t.number from '^[^0-9]*')), substring(t.number from '[0-9]+')::numeric NULLS FIRST, t.number;
+
+-- name: GetDeviceGuestName :one
+-- The name this phone gave when it asked for the table, if any (Play Game G-10: nickname default).
+SELECT COALESCE(guest_name, '')::text FROM seat_requests
+WHERE session_id = $1 AND guest_device_id = $2 AND COALESCE(guest_name, '') <> ''
+ORDER BY created_at DESC LIMIT 1;

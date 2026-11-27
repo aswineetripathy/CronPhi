@@ -5,6 +5,7 @@ import { Home, TableEntry, Waiting } from "./guest/Entry";
 import { CartTab } from "./guest/CartTab";
 import { MenuTab } from "./guest/MenuTab";
 import { BillTab, OrdersTab } from "./guest/OrdersTab";
+import { PlayHub, PlayRedirect } from "./guest/Play";
 import { SessionShell } from "./guest/Session";
 import "./styles.css";
 import "./guest/fonts.css";
@@ -55,7 +56,9 @@ createRoot(document.getElementById("root")!).render(
             <Route path="cart" element={<CartTab />} />
             <Route path="orders" element={<OrdersTab />} />
             <Route path="bill" element={<BillTab />} />
+            <Route path="play" element={<PlayHub />} />
           </Route>
+          <Route path="/play" element={<PlayRedirect />} />
           <Route path="*" element={<NotFound />} />
         </Route>
         <Route

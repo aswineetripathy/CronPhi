@@ -96,6 +96,8 @@ export interface OutletSettings {
   closing_time: string;
   /** Dietary preference tags guests can apply (C-24). */
   dietary_tags: string[];
+  /** PLAY GAME for guests waiting for food (Play Game PRD G-04). */
+  games_enabled: boolean;
 }
 
 export interface Outlet {

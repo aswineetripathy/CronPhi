@@ -1,0 +1,4 @@
+/* The page inside the guest app's iframe: just the game canvas on the app's pink. */
+html, body { margin: 0; height: 100%; background: #f4b8ae; overflow: hidden; overscroll-behavior: none; }
+canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+canvas:focus-visible { outline: 3px solid #47211d; outline-offset: -3px; }

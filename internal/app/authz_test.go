@@ -148,6 +148,9 @@ var matrix = map[string][]string{
 	"POST /api/v1/staff/assignments/clear":                            managers,
 	"GET /api/v1/admin/audit":                                         adminOnly,
 	"GET /api/v1/admin/audit/actions":                                 adminOnly,
+	"POST /api/v1/guest/sessions/{id}/game-ticket":                    guestOnly,
+	"GET /games/healthz":                                              anyone,
+	"GET /games/ws":                                                   anyone,
 }
 
 // registeredRoutes finds every mux.Handle/HandleFunc pattern in the source, so a new route that is

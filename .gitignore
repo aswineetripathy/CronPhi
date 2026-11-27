@@ -8,3 +8,6 @@ coverage.*
 
 # Local demo state (scripts/demo.sh): keys, sign-ins, logs
 /.demo/
+
+# Godot web build output (scripts/build-games.sh)
+/web/public/games/

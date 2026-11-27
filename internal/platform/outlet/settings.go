@@ -25,6 +25,8 @@ type Settings struct {
 	ClosingTime string `json:"closing_time" validate:"required"`
 	// Dietary preference tags guests can put on a round or a line (C-24), e.g. "Jain".
 	DietaryTags []string `json:"dietary_tags" validate:"max=20,dive,required,max=30"`
+	// GamesEnabled shows PLAY GAME to guests waiting for food (Play Game PRD G-04).
+	GamesEnabled bool `json:"games_enabled"`
 }
 
 // DefaultDietaryTags are offered until an admin changes the list (C-24 names these examples).
@@ -40,6 +42,7 @@ func DefaultSettings() Settings {
 		TablePinRegenAttempts:    15,
 		ClosingTime:              "23:00",
 		DietaryTags:              slices.Clone(DefaultDietaryTags),
+		GamesEnabled:             true,
 	}
 }
 

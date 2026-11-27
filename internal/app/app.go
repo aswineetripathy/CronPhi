@@ -21,6 +21,7 @@ import (
 	"github.com/aswineetripathy/cronphi/internal/platform/httpx"
 	"github.com/aswineetripathy/cronphi/internal/platform/idempotency"
 	"github.com/aswineetripathy/cronphi/internal/platform/web"
+	"github.com/aswineetripathy/cronphi/internal/play"
 	"github.com/aswineetripathy/cronphi/internal/reports"
 	"github.com/aswineetripathy/cronphi/internal/training"
 )
@@ -58,6 +59,7 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	a.Admin.OnSettingsChanged = a.Menu.Invalidate
 	a.Floor = floor.NewService(d, cfg.PublicBaseURL, sealer, cfg.LookupKey)
 	a.Orders = ordering.NewService(d, a.Floor)
+	a.Orders.GamesConfigured = cfg.GameTicketKey != nil
 	a.Kitchen = kitchen.NewService(d, a.Orders)
 	a.Billing = billing.NewService(d)
 
@@ -97,6 +99,7 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 	billing.NewHandlers(a.Billing).Register(mux)
 	training.NewHandlers(training.NewService(d, a.Floor)).Register(mux)
 	reports.NewHandlers(reports.NewService(d)).Register(mux)
+	play.NewHandlers(play.NewService(d, cfg.GameTicketKey), cfg.GamesUpstream).Register(mux)
 
 	a.Handler = httpx.Chain(httpx.Routed(mux),
 		httpx.RequestMeta(cfg.TrustProxy),
@@ -113,6 +116,6 @@ func New(shutdown context.Context, cfg *config.Config, d *db.DB) (*App, error) {
 
 // secretRoutes return a secret exactly once (a staff PIN, a TOTP secret, a device token). Their
 // responses must never be stored by the idempotency cache, which keeps response bodies for 24 h.
-var secretRoutes = regexp.MustCompile(`^/api/v1/(admin/staff(/[^/]+/(reset-pin|reset-totp))?|admin/devices|admin/training/reset|guest/devices)$`)
+var secretRoutes = regexp.MustCompile(`^/api/v1/(admin/staff(/[^/]+/(reset-pin|reset-totp))?|admin/devices|admin/training/reset|guest/devices|guest/sessions/[^/]+/game-ticket)$`)
 
 func returnsSecret(r *http.Request) bool { return secretRoutes.MatchString(r.URL.Path) }

@@ -86,6 +86,24 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Cache Godot (games client build)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates/4.7.2.stable
+          key: godot-4.7.2-stable-web
+      - name: Build the games client (Godot web export)
+        run: |
+          if [ ! -x ~/godot/Godot_v4.7.2-stable_linux.x86_64 ]; then
+            mkdir -p ~/godot ~/.local/share/godot/export_templates/4.7.2.stable
+            base=https://github.com/godotengine/godot/releases/download/4.7.2-stable
+            curl -fsSL -o /tmp/godot.zip "$base/Godot_v4.7.2-stable_linux.x86_64.zip"
+            curl -fsSL -o /tmp/templates.tpz "$base/Godot_v4.7.2-stable_export_templates.tpz"
+            unzip -q /tmp/godot.zip -d ~/godot
+            unzip -q -j /tmp/templates.tpz 'templates/web_nothreads_*' -d ~/.local/share/godot/export_templates/4.7.2.stable
+          fi
+          GODOT=~/godot/Godot_v4.7.2-stable_linux.x86_64 scripts/build-games.sh
       - name: Install and build the web app
         working-directory: web
         run: npm ci && npm run build && npx playwright install --with-deps chromium
@@ -99,6 +117,7 @@ jobs:
           path: |
             web/test-results
             web/e2e/.state/server.log
+            web/e2e/.state/gamesvc.log
 
   loadtest:
     runs-on: ubuntu-latest

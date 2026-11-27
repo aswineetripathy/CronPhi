@@ -1,8 +1,5 @@
 import { createClient } from "../api/client";
-import type {
-  BillDoc,
-  CartLineInput, GuestSession, GuestTable, Menu, PickerArea, PlaceResult, Quote, SeatRequest, SessionView,
-} from "../api/types";
+import type { BillDoc, CartLineInput, GuestSession, GuestTable, Menu, PickerArea, PlaceResult, Quote, SeatRequest, SessionView, GameTicket } from "../api/types";
 import { clearDevice, getDevice, setDevice, type StoredDevice } from "../lib/device";
 import type { PollResult } from "../live/live";
 
@@ -53,6 +50,7 @@ export const guest = {
   place: (id: string, items: CartLineInput[], key: string, pin?: string, round?: { tags?: string[] }) =>
     guestApi.post<PlaceResult>(`/api/v1/guest/sessions/${enc(id)}/orders`, { items, ...round, ...(pin ? { pin } : {}) }, { idempotencyKey: key }),
   finalBill: (id: string) => guestApi.get<BillDoc>(`/api/v1/guest/sessions/${enc(id)}/bill`),
+  gameTicket: (id: string, nickname: string) => guestApi.post<GameTicket>(`/api/v1/guest/sessions/${enc(id)}/game-ticket`, { nickname }),
   serviceRequest: (id: string, kind: "call_waiter" | "bill") =>
     guestApi.post<{ merged: boolean }>(`/api/v1/guest/sessions/${enc(id)}/service-requests`, { kind }),
   poll: (since: number | null) => guestApi.get<PollResult>("/api/v1/events" + (since === null ? "" : `?since=${since}`)),

@@ -66,7 +66,7 @@ func (e *env) newInstance() *instance {
 	return in
 }
 
-func setup(t *testing.T) *env {
+func setup(t *testing.T, tweak ...func(*config.Config)) *env {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -89,6 +89,9 @@ func setup(t *testing.T) *env {
 		Env: "test", DatabaseURL: url, PublicBaseURL: "https://order.example.test",
 		JWTSecret: bytes.Repeat([]byte("j"), 32), EncryptionKey: bytes.Repeat([]byte("e"), 32), LookupKey: bytes.Repeat([]byte("l"), 32),
 		AccessTokenTTL: 15 * time.Minute, RefreshTokenTTL: 12 * time.Hour,
+	}
+	for _, f := range tweak {
+		f(cfg)
 	}
 	a, err := app.New(ctx, cfg, d)
 	if err != nil {
