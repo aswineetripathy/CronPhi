@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { ApiError } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import type { GuestSession, OrderItem } from "../api/types";
 import { getStoredSession } from "../lib/device";
+import { ErrorAlert } from "../components/ui";
 import { guest } from "./api";
+import { PinPad } from "./PinPad";
 import { useSession } from "./Session";
 
 // "Play Game While You Wait" (Play Game PRD): the /play hub. The PWA keeps the top bar (back to
@@ -76,7 +78,72 @@ function canRunGames(): boolean {
   }
 }
 
+/** "/s/:sid/play": the game hub, after the table PIN for a phone that hasn't entered it yet. */
 export function PlayHub() {
+  const { data } = useSession();
+  return data.verified ? <GameHub /> : <PinToPlay />;
+}
+
+/** Playing needs a PIN-verified phone (PRD 7.2): ask for the table PIN here, no order needed. */
+function PinToPlay() {
+  const { sessionId, data, reload } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [pin, setPin] = useState<{ error: string | null; attemptsLeft: number | null; lockedUntil: string | null } | null>({
+    error: null,
+    attemptsLeft: null,
+    lockedUntil: null,
+  });
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (p: string) => {
+    setBusy(true);
+    try {
+      await guest.verify(sessionId, p);
+      reload(); // the session comes back verified and the game hub takes over
+      return;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "pin_incorrect") {
+        setPin({ error: e.message, attemptsLeft: Number(e.details.attempts_left ?? 0), lockedUntil: null });
+      } else if (e instanceof ApiError && e.code === "pin_locked") {
+        setPin({ error: e.message, attemptsLeft: 0, lockedUntil: String(e.details.locked_until ?? "") || null });
+      } else {
+        setPin(null);
+        setError(errorMessage(e));
+      }
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="g-play">
+      <header className="g-playbar">
+        <Link className="btn g-back" to={`/s/${sessionId}`}>
+          ← Back to the menu
+        </Link>
+      </header>
+      <main className="page stack">
+        <h1>Play with table {data.session.table_number}.</h1>
+        <p className="muted">Enter the table PIN to play. Ask your waiter, or a friend at the table, for it.</p>
+        <ErrorAlert error={error} />
+        {!pin && (
+          <button className="btn-primary btn-block" onClick={() => setPin({ error: null, attemptsLeft: null, lockedUntil: null })}>
+            Enter the table PIN
+          </button>
+        )}
+        {pin && (
+          <PinPad
+            busy={busy}
+            error={pin.error}
+            attemptsLeft={pin.attemptsLeft}
+            lockedUntil={pin.lockedUntil}
+            onClose={() => setPin(null)}
+            onSubmit={(p) => void submit(p)}
+          />
+        )}
+      </main>
+    </div>
+  );
+}
+
+function GameHub() {
   const { sessionId, data } = useSession();
   const [step, setStep] = useState<Step>(() =>
     sessionStorage.getItem(nickKey(sessionId)) ? { kind: "checking" } : { kind: "nickname" },

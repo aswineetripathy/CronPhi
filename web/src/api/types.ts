@@ -74,13 +74,13 @@ export interface GuestTable {
   state: TableState;
   session_active: boolean;
   session_id: UUID | null;
-  /** PLAY GAME can be offered on the table page (games on, a dish on its way). */
+  /** PLAY GAME can be offered on the table page (the table is seated and games are on). */
   games: boolean;
 }
 
 export interface PickerArea {
   name: string;
-  /** games: PLAY GAME is offered for this occupied table (games on, a dish on its way). */
+  /** games: PLAY GAME is offered for this occupied table (games are on). */
   tables: { id: UUID; number: string; session_active: boolean; games: boolean }[];
 }
 

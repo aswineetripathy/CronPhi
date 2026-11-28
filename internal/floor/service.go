@@ -439,8 +439,7 @@ type GuestTable struct {
 	// SessionID lets a guest at a table that already has a session join it (C-05).
 	SessionID *uuid.UUID `json:"session_id"`
 	// Games: PLAY GAME is offered on the table page too, so another person at the table can join
-	// and play (after the table PIN). Same rule as the My orders button (Play Game G-01, G-04):
-	// games on, and a dish on its way. It says nothing else about the table's orders.
+	// and play (after the table PIN): the table is seated and games are on (G-01, G-04).
 	Games bool `json:"games"`
 }
 
@@ -461,15 +460,9 @@ func (s *Service) GuestTableByCode(ctx context.Context, outletID uuid.UUID, code
 	case !db.IsNotFound(err):
 		return GuestTable{}, err
 	}
-	if out.SessionActive && s.GamesConfigured {
-		st, err := Settings(ctx, q, outletID)
-		if err != nil {
+	if out.SessionActive {
+		if out.Games, err = s.gamesOn(ctx, q, outletID); err != nil {
 			return GuestTable{}, err
-		}
-		if st.GamesEnabled {
-			if out.Games, err = q.SessionHasFoodWaiting(ctx, sess.ID); err != nil {
-				return GuestTable{}, err
-			}
 		}
 	}
 	return out, nil

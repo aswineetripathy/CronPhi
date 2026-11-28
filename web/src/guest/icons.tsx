@@ -46,6 +46,14 @@ export const OrdersIcon = () => (
   </Icon>
 );
 
+/** A game controller. */
+export const GameIcon = () => (
+  <Icon>
+    <path d="M7 8h10a4 4 0 0 1 4 4.5l-.6 3.6a2.2 2.2 0 0 1-3.9 1L15 15H9l-1.5 2.1a2.2 2.2 0 0 1-3.9-1L3 12.5A4 4 0 0 1 7 8z" />
+    <path d="M8 10.5v3M6.5 12h3M15.5 11.2h.01M17 12.8h.01" />
+  </Icon>
+);
+
 /** A receipt with a zig-zag tear. */
 export const BillIcon = () => (
   <Icon>

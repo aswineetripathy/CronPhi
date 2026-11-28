@@ -107,7 +107,7 @@ Priority: P0 = launch blocker, P1 = within 4 weeks of launch, P2 = later.
 | ID | Requirement | Priority |
 | --- | --- | --- |
 | C-01 | Each table has a QR code encoding `https://<outlet-domain>/t/<table_code>`; scanning pre-selects that table. `table_code` is a random 8-character string, not the table number, so it cannot be guessed. | P0 |
-| C-02 | Opening the outlet URL without a code shows a table picker (numbers grouped by area, e.g. Indoor, Terrace). | P0 |
+| C-02 | Opening the outlet URL without a code shows a table picker (numbers grouped by area, e.g. Indoor, Terrace). An occupied table can be picked to join friends there: the table PIN is asked at once (no QR code shows the phone is at the table). | P0 |
 | C-03 | Guest enters party size (1–20) and an optional name, then taps Request table. This creates a seat request and shows "Waiting for staff to confirm your table". | P0 |
 | C-04 | While waiting, the screen updates live: Confirmed (go to menu), Rejected with reason (e.g. "Table is reserved, please see staff"), or Moved to another table. | P0 |
 | C-05 | If the table already has an active session, the guest can tap Join this table; they browse immediately and enter the session PIN at their first order. | P0 |

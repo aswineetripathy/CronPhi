@@ -473,8 +473,9 @@
 .guest-app .g-tables .btn { min-height: 64px; border-radius: 18px; font-size: 1.15rem; font-weight: 800; flex-direction: column; gap: 0; }
 .guest-app .g-tables span.btn { background: var(--g-paper); box-shadow: none; opacity: 0.85; cursor: default; }
 .guest-app .g-tables span.btn .small { font-size: 0.72rem; }
-.guest-app .g-tables .g-table-play { background: var(--g-mustard); color: var(--g-ink); }
-.guest-app .g-tables .g-table-play .small { font-size: 0.68rem; letter-spacing: 0.04em; }
+.guest-app .g-tables .g-table-busy { background: var(--g-mustard); color: var(--g-ink); }
+.guest-app .g-tables .g-table-busy .small { font-size: 0.68rem; letter-spacing: 0.04em; }
+.guest-app .tabs.tabs-5 { grid-template-columns: repeat(5, 1fr); }
 
 .guest-app .g-dots { display: flex; gap: 10px; margin: 14px 0 6px; }
 .guest-app .g-dots span { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--g-ink); }

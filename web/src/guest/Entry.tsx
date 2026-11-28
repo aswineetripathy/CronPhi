@@ -50,19 +50,25 @@ export function Home() {
       </header>
       <ErrorAlert error={error} />
       {!areas && !error && <p aria-busy="true">Loading…</p>}
+      {areas?.some((a) => a.tables.some((t) => t.session_active)) && (
+        <section className="g-feature g-play-card" aria-labelledby="friends-h">
+          <Zigzag className="g-zig" />
+          <h2 id="friends-h">Here with friends?</h2>
+          <p>
+            Tap the table they&apos;re at and enter its PIN. You&apos;ll all be on one table: order together
+            {areas.some((a) => a.tables.some((t) => t.games)) ? " and play games while you wait" : ""}.
+          </p>
+        </section>
+      )}
       {areas?.map((a) => (
         <section key={a.name} className="stack">
           <h2>{a.name}</h2>
           <div className="g-tables">
             {a.tables.map((t) =>
-              t.session_active && t.games ? (
-                <Link key={t.id} className="btn g-table-play" to={`/pick/${t.id}/play`} title="Join this table's games">
-                  {t.number} <span className="small">PLAY GAME</span>
+              t.session_active ? (
+                <Link key={t.id} className="btn g-table-busy" to={`/pick/${t.id}/join`} title="Join the friends at this table">
+                  {t.number} <span className="small">{t.games ? "Join · Play" : "Join"}</span>
                 </Link>
-              ) : t.session_active ? (
-                <span key={t.id} className="btn" aria-disabled="true" title="This table already has guests">
-                  {t.number} <span className="small muted">(occupied)</span>
-                </span>
               ) : (
                 <Link key={t.id} className="btn" to={`/pick/${t.id}`}>
                   {t.number}
@@ -72,22 +78,18 @@ export function Home() {
           </div>
         </section>
       ))}
-      {areas?.some((a) => a.tables.some((t) => t.session_active)) && (
-        <p className="small muted">To join a table that is already ordering, scan the QR code on it.</p>
-      )}
-      {areas?.some((a) => a.tables.some((t) => t.games)) && (
-        <p className="small muted">Tables marked PLAY GAME are waiting for food: tap one to join its games with the table PIN.</p>
-      )}
     </main>
   );
 }
 
-/** "/pick/:tableId/play": PLAY GAME from the table list. The table PIN comes first; the phone joins
- *  the table's games only when it is right. */
-export function PickPlay() {
+/** "/pick/:tableId/join" (and "/pick/:tableId/play"): join friends at an occupied table picked from
+ *  the list. With no QR code, the table PIN comes first; the right PIN puts this phone on the table
+ *  (verified), so it can see the table's orders, order and play. */
+export function PickJoin({ play = false }: { play?: boolean }) {
   const { tableId } = useParams();
   const nav = useNavigate();
   const [number, setNumber] = useState<string | null>(null);
+  const [free, setFree] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pin, setPin] = useState<{ error: string | null; attemptsLeft: number | null; lockedUntil: string | null } | null>({
@@ -102,8 +104,10 @@ export function PickPlay() {
         await ensureDevice();
         const t = (await guest.tables()).areas.flatMap((a) => a.tables).find((x) => x.id === tableId);
         if (!t) setError("This table isn't available.");
-        else if (!t.games) setError("Games aren't available at this table right now.");
-        else setNumber(t.number);
+        else {
+          setNumber(t.number);
+          setFree(!t.session_active);
+        }
       } catch (e) {
         setError(errorMessage(e));
       }
@@ -114,15 +118,18 @@ export function PickPlay() {
     if (!tableId) return;
     setBusy(true);
     try {
-      const r = await guest.playAtTable(tableId, p);
+      const r = await guest.joinWithPIN(tableId, p);
       setStoredSession({ id: r.session_id, table_number: r.table_number });
-      nav(`/s/${r.session_id}/play`, { replace: true });
+      nav(play ? `/s/${r.session_id}/play` : `/s/${r.session_id}`, { replace: true });
       return;
     } catch (e) {
       if (e instanceof ApiError && e.code === "pin_incorrect") {
         setPin({ error: e.message, attemptsLeft: Number(e.details.attempts_left ?? 0), lockedUntil: null });
       } else if (e instanceof ApiError && e.code === "pin_locked") {
         setPin({ error: e.message, attemptsLeft: 0, lockedUntil: String(e.details.locked_until ?? "") || null });
+      } else if (e instanceof ApiError && e.code === "no_session") {
+        setPin(null);
+        setFree(true);
       } else {
         setPin(null);
         setError(errorMessage(e));
@@ -131,11 +138,28 @@ export function PickPlay() {
     setBusy(false);
   };
 
+  if (free) {
+    return (
+      <main className="page stack">
+        <header className="g-hero">
+          <h1>Table {number}</h1>
+          <p className="muted">Nobody is seated here right now.</p>
+        </header>
+        <Link className="btn btn-primary btn-block" to={`/pick/${tableId}`}>
+          Request this table
+        </Link>
+        <Link to="/">Back to tables</Link>
+      </main>
+    );
+  }
   return (
     <main className="page stack">
       <header className="g-hero">
-        <h1>{number ? `Play at table ${number}` : "Play a game"}</h1>
-        <p className="muted">Ask the table&apos;s waiter for the table PIN to join their games.</p>
+        <h1>{number ? `Join table ${number}` : "Join a table"}</h1>
+        <p className="muted">
+          Enter the table PIN to join your friends: you&apos;ll see the table&apos;s orders, can add your own and play games.
+          Ask a friend at the table or your waiter for the PIN.
+        </p>
       </header>
       <ErrorAlert error={error} />
       {!number && !error && <p aria-busy="true">Loading…</p>}
@@ -285,7 +309,7 @@ export function TableEntry() {
           <section className="g-feature g-play-card" aria-labelledby="play-h">
             <Zigzag className="g-zig" />
             <h2 id="play-h">Just here to play?</h2>
-            <p>Join your table&apos;s games while the food is on its way. Ask your waiter for the table PIN.</p>
+            <p>Play quick games with your table and other tables here. Ask your waiter for the table PIN.</p>
             <button className="btn" onClick={play} disabled={busy}>
               PLAY GAME
               <ArrowIcon />
