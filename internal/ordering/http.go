@@ -43,6 +43,7 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/guest/sessions/{id}/orders/quote", identity.Guard(guest, h.quote))
 	mux.Handle("POST /api/v1/guest/sessions/{id}/orders", identity.Guard(guest, h.placeGuest))
 	mux.Handle("POST /api/v1/guest/sessions/{id}/verify", identity.Guard(guest, h.verifyGuest))
+	mux.Handle("POST /api/v1/guest/tables/{table_id}/play", identity.Guard(guest, h.playAtTable))
 	mux.Handle("GET /api/v1/guest/sessions/{id}", identity.Guard(guest, h.guestSession))
 
 	mux.Handle("GET /api/v1/staff/sessions/{id}", identity.Guard(floorStaff, h.staffSession))
@@ -198,6 +199,37 @@ func (h *Handlers) verifyGuest(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"verified": true})
+	return nil
+}
+
+// playAtTable: POST /guest/tables/{table_id}/play — PLAY GAME from the table picker. The phone
+// joins the table's session and must enter the table PIN (same rules as verifyGuest). Offered only
+// while games are on at that table, so it is not a way to join any table from the list.
+func (h *Handlers) playAtTable(w http.ResponseWriter, r *http.Request) error {
+	tableID, err := httpx.PathUUID(r, "table_id")
+	if err != nil {
+		return err
+	}
+	var req verifyRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		return err
+	}
+	p := principal(r)
+	if blocked, retry := h.pinFailuresByIP.Blocked(httpx.ClientIP(r.Context()).String()); blocked {
+		return httpx.TooManyRequests(retry)
+	}
+	sessionID, err := h.svc.floor.GamesSession(r.Context(), p.OutletID, tableID)
+	if err != nil {
+		return err
+	}
+	j, err := h.svc.floor.Join(r.Context(), p.OutletID, p.DeviceID, sessionID)
+	if err != nil {
+		return err
+	}
+	if err := h.checkPIN(r, sessionID, req.PIN); err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"session_id": sessionID, "table_number": j.Session.TableNumber})
 	return nil
 }
 

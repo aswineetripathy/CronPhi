@@ -55,7 +55,11 @@ export function Home() {
           <h2>{a.name}</h2>
           <div className="g-tables">
             {a.tables.map((t) =>
-              t.session_active ? (
+              t.session_active && t.games ? (
+                <Link key={t.id} className="btn g-table-play" to={`/pick/${t.id}/play`} title="Join this table's games">
+                  {t.number} <span className="small">PLAY GAME</span>
+                </Link>
+              ) : t.session_active ? (
                 <span key={t.id} className="btn" aria-disabled="true" title="This table already has guests">
                   {t.number} <span className="small muted">(occupied)</span>
                 </span>
@@ -70,6 +74,86 @@ export function Home() {
       ))}
       {areas?.some((a) => a.tables.some((t) => t.session_active)) && (
         <p className="small muted">To join a table that is already ordering, scan the QR code on it.</p>
+      )}
+      {areas?.some((a) => a.tables.some((t) => t.games)) && (
+        <p className="small muted">Tables marked PLAY GAME are waiting for food: tap one to join its games with the table PIN.</p>
+      )}
+    </main>
+  );
+}
+
+/** "/pick/:tableId/play": PLAY GAME from the table list. The table PIN comes first; the phone joins
+ *  the table's games only when it is right. */
+export function PickPlay() {
+  const { tableId } = useParams();
+  const nav = useNavigate();
+  const [number, setNumber] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [pin, setPin] = useState<{ error: string | null; attemptsLeft: number | null; lockedUntil: string | null } | null>({
+    error: null,
+    attemptsLeft: null,
+    lockedUntil: null,
+  });
+
+  useEffect(() => {
+    (async () => {
+      try {
+        await ensureDevice();
+        const t = (await guest.tables()).areas.flatMap((a) => a.tables).find((x) => x.id === tableId);
+        if (!t) setError("This table isn't available.");
+        else if (!t.games) setError("Games aren't available at this table right now.");
+        else setNumber(t.number);
+      } catch (e) {
+        setError(errorMessage(e));
+      }
+    })();
+  }, [tableId]);
+
+  const submit = async (p: string) => {
+    if (!tableId) return;
+    setBusy(true);
+    try {
+      const r = await guest.playAtTable(tableId, p);
+      setStoredSession({ id: r.session_id, table_number: r.table_number });
+      nav(`/s/${r.session_id}/play`, { replace: true });
+      return;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "pin_incorrect") {
+        setPin({ error: e.message, attemptsLeft: Number(e.details.attempts_left ?? 0), lockedUntil: null });
+      } else if (e instanceof ApiError && e.code === "pin_locked") {
+        setPin({ error: e.message, attemptsLeft: 0, lockedUntil: String(e.details.locked_until ?? "") || null });
+      } else {
+        setPin(null);
+        setError(errorMessage(e));
+      }
+    }
+    setBusy(false);
+  };
+
+  return (
+    <main className="page stack">
+      <header className="g-hero">
+        <h1>{number ? `Play at table ${number}` : "Play a game"}</h1>
+        <p className="muted">Ask the table&apos;s waiter for the table PIN to join their games.</p>
+      </header>
+      <ErrorAlert error={error} />
+      {!number && !error && <p aria-busy="true">Loading…</p>}
+      {number && !error && !pin && (
+        <button className="btn-primary btn-block" onClick={() => setPin({ error: null, attemptsLeft: null, lockedUntil: null })}>
+          Enter the table PIN
+        </button>
+      )}
+      <Link to="/">Back to tables</Link>
+      {number && !error && pin && (
+        <PinPad
+          busy={busy}
+          error={pin.error}
+          attemptsLeft={pin.attemptsLeft}
+          lockedUntil={pin.lockedUntil}
+          onClose={() => setPin(null)}
+          onSubmit={(p) => void submit(p)}
+        />
       )}
     </main>
   );

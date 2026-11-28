@@ -247,3 +247,12 @@ SELECT EXISTS (
   SELECT 1 FROM order_items oi JOIN orders o ON o.id = oi.order_id
   WHERE o.session_id = $1 AND o.status = 'confirmed' AND oi.status IN ('sent', 'preparing', 'ready')
 )::bool AS waiting;
+
+-- name: ListTablesWithFoodWaiting :many
+-- Play Game from the table picker: tables whose open session has a confirmed dish still Sent,
+-- Preparing or Ready (the same rule as SessionHasFoodWaiting, for all tables at once).
+SELECT DISTINCT s.table_id FROM table_sessions s
+JOIN orders o ON o.session_id = s.id
+JOIN order_items oi ON oi.order_id = o.id
+WHERE s.outlet_id = $1 AND s.status <> 'closed' AND o.status = 'confirmed'
+  AND oi.status IN ('sent', 'preparing', 'ready');

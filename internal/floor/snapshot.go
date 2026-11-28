@@ -8,7 +8,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aswineetripathy/cronphi/internal/platform/db"
 	"github.com/aswineetripathy/cronphi/internal/platform/db/dbgen"
+	"github.com/aswineetripathy/cronphi/internal/platform/httpx"
 	"github.com/aswineetripathy/cronphi/internal/platform/outlet"
 )
 
@@ -265,10 +267,18 @@ type PickerTable struct {
 	ID            uuid.UUID `json:"id"`
 	Number        string    `json:"number"`
 	SessionActive bool      `json:"session_active"`
+	// Games: PLAY GAME is offered for this table from the picker (same rule as the table page:
+	// games on, and a dish on its way). Playing still needs the table PIN.
+	Games bool `json:"games"`
 }
 
 func (s *Service) GuestTables(ctx context.Context, outletID uuid.UUID) ([]PickerArea, error) {
-	rows, err := s.db.Q().ListGuestTables(ctx, outletID)
+	q := s.db.Q()
+	rows, err := q.ListGuestTables(ctx, outletID)
+	if err != nil {
+		return nil, err
+	}
+	games, err := s.tablesWithGames(ctx, q, outletID)
 	if err != nil {
 		return nil, err
 	}
@@ -280,9 +290,51 @@ func (s *Service) GuestTables(ctx context.Context, outletID uuid.UUID) ([]Picker
 			last = r.AreaID
 		}
 		a := &out[len(out)-1]
-		a.Tables = append(a.Tables, PickerTable{ID: r.ID, Number: r.Number, SessionActive: r.SessionActive})
+		a.Tables = append(a.Tables, PickerTable{ID: r.ID, Number: r.Number, SessionActive: r.SessionActive,
+			Games: r.SessionActive && games[r.ID]})
 	}
 	return out, nil
+}
+
+// tablesWithGames: the tables where PLAY GAME is offered now (nil when games are off).
+func (s *Service) tablesWithGames(ctx context.Context, q *dbgen.Queries, outletID uuid.UUID) (map[uuid.UUID]bool, error) {
+	if !s.GamesConfigured {
+		return nil, nil
+	}
+	st, err := Settings(ctx, q, outletID)
+	if err != nil || !st.GamesEnabled {
+		return nil, err
+	}
+	ids, err := q.ListTablesWithFoodWaiting(ctx, outletID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
+// GamesSession: the open session of tableID when PLAY GAME is offered for it, for a phone that
+// picked the table from the list to play (the PIN is checked next, before anything else).
+func (s *Service) GamesSession(ctx context.Context, outletID, tableID uuid.UUID) (uuid.UUID, error) {
+	q := s.db.Q()
+	sess, err := q.GetOpenSessionByTable(ctx, tableID)
+	if err != nil || sess.OutletID != outletID {
+		if err != nil && !db.IsNotFound(err) {
+			return uuid.Nil, err
+		}
+		return uuid.Nil, httpx.Conflict("games_unavailable", "Games aren't available at this table right now")
+	}
+	games, err := s.tablesWithGames(ctx, q, outletID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if !games[tableID] {
+		return uuid.Nil, httpx.Conflict("games_unavailable", "Games aren't available at this table right now")
+	}
+	return sess.ID, nil
 }
 
 // pastClosing reports whether local time t is within 6 h after the outlet's closing time (HH:MM),

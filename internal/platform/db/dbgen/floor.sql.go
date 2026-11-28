@@ -1256,6 +1256,36 @@ func (q *Queries) ListTables(ctx context.Context, outletID uuid.UUID) ([]ListTab
 	return items, nil
 }
 
+const listTablesWithFoodWaiting = `-- name: ListTablesWithFoodWaiting :many
+SELECT DISTINCT s.table_id FROM table_sessions s
+JOIN orders o ON o.session_id = s.id
+JOIN order_items oi ON oi.order_id = o.id
+WHERE s.outlet_id = $1 AND s.status <> 'closed' AND o.status = 'confirmed'
+  AND oi.status IN ('sent', 'preparing', 'ready')
+`
+
+// Play Game from the table picker: tables whose open session has a confirmed dish still Sent,
+// Preparing or Ready (the same rule as SessionHasFoodWaiting, for all tables at once).
+func (q *Queries) ListTablesWithFoodWaiting(ctx context.Context, outletID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listTablesWithFoodWaiting, outletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var table_id uuid.UUID
+		if err := rows.Scan(&table_id); err != nil {
+			return nil, err
+		}
+		items = append(items, table_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recordDevicePinFailure = `-- name: RecordDevicePinFailure :one
 UPDATE session_devices
 SET failed_pin_count = failed_pin_count + 1,
