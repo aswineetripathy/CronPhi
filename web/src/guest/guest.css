@@ -487,3 +487,26 @@
 @keyframes g-bob { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-6px); } }
 
 .guest-app .banner-offline { background: var(--danger); }
+
+/* ---------------------------------------------------------------- Play Game While You Wait */
+.guest-app .g-play-card .btn { background: var(--g-mustard); color: var(--g-ink); padding: 8px 18px; font-weight: 800; letter-spacing: 0.04em; }
+.guest-app .g-play { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.guest-app .g-playbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 14px; background: var(--g-cream); border-bottom: 2px solid var(--g-ink);
+}
+.guest-app .g-playbar .g-back { min-height: 44px; padding: 6px 14px; font-size: 0.92rem; }
+.guest-app .g-status { font-weight: 750; font-size: 0.88rem; color: var(--g-ink); text-align: right; }
+.guest-app .g-food {
+  padding: 10px 14px; background: var(--g-mustard); color: var(--g-ink); font-weight: 800;
+  border-bottom: 2px solid var(--g-ink); text-align: center;
+}
+.guest-app .g-food.here { background: var(--ok-bg); color: var(--ok); }
+.guest-app .g-stage { position: relative; flex: 1; min-height: 0; }
+.guest-app .g-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--g-pink); }
+.guest-app .g-loading { position: absolute; inset: 0; display: grid; place-items: center; padding: 18px; background: var(--g-pink); }
+.guest-app .g-loading .card { width: 100%; max-width: 420px; }
+.guest-app .g-loading h2 { font-family: var(--g-display); font-weight: 860; font-variation-settings: "SOFT" 100; font-size: 1.6rem; }
+.guest-app .g-progress { height: 14px; border: 2px solid var(--g-ink); border-radius: 999px; background: var(--g-paper); overflow: hidden; }
+.guest-app .g-progress span { display: block; height: 100%; background: var(--g-green); transition: width 0.2s ease; }
+.guest-app .g-play-card h2 { padding-right: 72px; } /* clear the zigzag */

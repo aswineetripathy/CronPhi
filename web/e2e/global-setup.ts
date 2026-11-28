@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdirSync, openSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { totp } from "./totp";
@@ -20,6 +20,9 @@ export interface Seed {
   qrT9: string;
   qrT10: string;
   qrT11: string;
+  qrT12: string;
+  qrT13: string;
+  gamesPid: number;
   managerPin: string;
   /** A second admin for the admin-console test (TOTP steps are single-use per account). */
   consoleEmail: string;
@@ -53,6 +56,12 @@ export default async function globalSetup() {
   mkdirSync(stateDir, { recursive: true });
   const bin = join(stateDir, "server");
   execFileSync("go", ["build", "-o", bin, "./cmd/server"], { cwd: repo, stdio: "inherit" });
+  const gamesBin = join(stateDir, "gamesvc");
+  execFileSync("go", ["build", "-o", gamesBin, "./cmd/gamesvc"], { cwd: repo, stdio: "inherit" });
+  // A fresh game-ticket key pair: the backend signs, the game server checks (Play Game PRD 6.2).
+  const pair = generateKeyPairSync("ed25519");
+  const ticketSeed = (pair.privateKey.export({ format: "der", type: "pkcs8" }) as Buffer).subarray(-32).toString("base64");
+  const pub = (pair.publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(-32).toString("base64");
   execFileSync("psql", [db, "-q", "-c", "DROP SCHEMA public CASCADE; CREATE SCHEMA public"], { stdio: "inherit" });
 
   const key = () => randomBytes(32).toString("base64");
@@ -69,6 +78,8 @@ export default async function globalSetup() {
     COOKIE_SECURE: "false",
     WEB_DIR: join(repo, "web", "dist"),
     LOG_LEVEL: "warn",
+    GAME_TICKET_KEY: ticketSeed,
+    GAMES_UPSTREAM: "http://127.0.0.1:18282",
   };
   const boot = spawnSync(bin, ["bootstrap", "-outlet", "E2E Café", "-admin-name", "Owner", "-admin-email", "owner@e2e.test"], {
     env: { ...env, BOOTSTRAP_ADMIN_PASSWORD: "e2e-password-123" },
@@ -80,6 +91,13 @@ export default async function globalSetup() {
   const log = openSync(join(stateDir, "server.log"), "w");
   const proc = spawn(bin, ["serve"], { env, stdio: ["ignore", log, log], detached: true });
   proc.unref();
+  const glog = openSync(join(stateDir, "gamesvc.log"), "w");
+  const games = spawn(gamesBin, [], {
+    env: { ...process.env, DATABASE_URL: db, GAME_TICKET_PUBLIC_KEY: pub, GAMES_HTTP_ADDR: "127.0.0.1:18282", LOG_LEVEL: "warn" },
+    stdio: ["ignore", glog, glog],
+    detached: true,
+  });
+  games.unref();
   for (let i = 0; ; i++) {
     try {
       if ((await fetch(base + "/readyz")).ok) break;
@@ -87,6 +105,15 @@ export default async function globalSetup() {
       /* not up yet */
     }
     if (i > 100) throw new Error("server did not start; see e2e/.state/server.log");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  for (let i = 0; ; i++) {
+    try {
+      if ((await fetch(base + "/games/healthz")).ok) break; // through the backend's pass-through
+    } catch {
+      /* not up yet */
+    }
+    if (i > 100) throw new Error("game server did not start; see e2e/.state/gamesvc.log");
     await new Promise((r) => setTimeout(r, 100));
   }
 
@@ -116,7 +143,7 @@ export default async function globalSetup() {
   const t4 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T4", area_id: area.id, capacity: 4 });
   const t5 = await api<Obj>("POST", "/api/v1/admin/tables", t, { number: "T5", area_id: area.id, capacity: 4 });
   const extra: Obj[] = [];
-  for (const n of ["T6", "T7", "T8", "T9", "T10", "T11"]) extra.push(await api<Obj>("POST", "/api/v1/admin/tables", t, { number: n, area_id: area.id, capacity: 4 }));
+  for (const n of ["T6", "T7", "T8", "T9", "T10", "T11", "T12", "T13"]) extra.push(await api<Obj>("POST", "/api/v1/admin/tables", t, { number: n, area_id: area.id, capacity: 4 }));
   const apiW = await api<{ secrets: { pin: string } }>("POST", "/api/v1/admin/staff", t, { name: "API waiter", phone: "+919800000011", roles: ["waiter"] });
   const consoleAdmin = await api<{ secrets: { totp_secret: string } }>("POST", "/api/v1/admin/staff", t, {
     name: "Console admin", email: "console@e2e.test", password: "console-password-123", roles: ["admin"],
@@ -126,7 +153,7 @@ export default async function globalSetup() {
 
   const kds = await api<{ device_token: string }>("POST", "/api/v1/admin/devices", t, { kind: "kds", name: "Kitchen" });
   const seed: Seed = {
-    qrT1: t1.qr_code!, qrT2: t2.qr_code!, qrT3: t3.qr_code!, qrT4: t4.qr_code!, qrT5: t5.qr_code!, qrT6: extra[0]!.qr_code!, qrT7: extra[1]!.qr_code!, qrT8: extra[2]!.qr_code!, qrT9: extra[3]!.qr_code!, qrT10: extra[4]!.qr_code!, qrT11: extra[5]!.qr_code!,
+    qrT1: t1.qr_code!, qrT2: t2.qr_code!, qrT3: t3.qr_code!, qrT4: t4.qr_code!, qrT5: t5.qr_code!, qrT6: extra[0]!.qr_code!, qrT7: extra[1]!.qr_code!, qrT8: extra[2]!.qr_code!, qrT9: extra[3]!.qr_code!, qrT10: extra[4]!.qr_code!, qrT11: extra[5]!.qr_code!, qrT12: extra[6]!.qr_code!, qrT13: extra[7]!.qr_code!, gamesPid: games.pid!,
     managerPin: mgr.secrets.pin, consoleEmail: "console@e2e.test", consolePassword: "console-password-123", consoleSecret: consoleAdmin.secrets.totp_secret, apiWaiterPhone: "+919800000011", apiWaiterPin: apiW.secrets.pin, waiterPhone: "+919800000009", waiterPin: w.secrets.pin, kdsToken: kds.device_token, adminSecret: secret, pid: proc.pid!,
   };
   writeFileSync(join(stateDir, "seed.json"), JSON.stringify(seed));

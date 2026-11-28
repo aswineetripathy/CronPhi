@@ -6,6 +6,7 @@ package app_test
 import (
 	"context"
 	"fmt"
+	"github.com/aswineetripathy/cronphi/internal/platform/config"
 	"regexp"
 	"strings"
 	"testing"
@@ -25,8 +26,8 @@ type fixture struct {
 	waiterID string
 }
 
-func newFixture(t *testing.T) *fixture {
-	e := setup(t)
+func newFixture(t *testing.T, tweak ...func(*config.Config)) *fixture {
+	e := setup(t, tweak...)
 	f := &fixture{e: e, admin: e.adminClient(), tables: map[string]map[string]any{}}
 	ad := f.admin
 	food := ad.must(201, "POST", "/api/v1/admin/tax-classes", map[string]any{"name": "Food", "rate_bp": 500})

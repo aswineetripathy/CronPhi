@@ -74,6 +74,8 @@ export interface GuestTable {
   state: TableState;
   session_active: boolean;
   session_id: UUID | null;
+  /** PLAY GAME can be offered on the table page (games on, a dish on its way). */
+  games: boolean;
 }
 
 export interface PickerArea {
@@ -258,6 +260,17 @@ export interface GuestSession {
   open_requests: ("call_waiter" | "bill")[];
   /** This table was merged into another session; the phone now belongs there (W-35). */
   merged_into?: UUID;
+  /** PLAY GAME is offered at this outlet (Play Game PRD G-01, G-04). */
+  games: { enabled: boolean };
+  /** The name this phone gave when asking for the table (G-10: the nickname's default). */
+  guest_name: string;
+}
+
+export interface GameTicket {
+  ticket: string;
+  expires_at: string;
+  nickname: string;
+  table: string;
 }
 
 export interface ServiceRequest {

@@ -348,6 +348,25 @@ func (q *Queries) GetArea(ctx context.Context, arg GetAreaParams) (Area, error) 
 	return i, err
 }
 
+const getDeviceGuestName = `-- name: GetDeviceGuestName :one
+SELECT COALESCE(guest_name, '')::text FROM seat_requests
+WHERE session_id = $1 AND guest_device_id = $2 AND COALESCE(guest_name, '') <> ''
+ORDER BY created_at DESC LIMIT 1
+`
+
+type GetDeviceGuestNameParams struct {
+	SessionID     *uuid.UUID
+	GuestDeviceID uuid.UUID
+}
+
+// The name this phone gave when it asked for the table, if any (Play Game G-10: nickname default).
+func (q *Queries) GetDeviceGuestName(ctx context.Context, arg GetDeviceGuestNameParams) (string, error) {
+	row := q.db.QueryRow(ctx, getDeviceGuestName, arg.SessionID, arg.GuestDeviceID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getOpenSessionByTable = `-- name: GetOpenSessionByTable :one
 SELECT id, outlet_id, table_id, party_size, status, pin_encrypted, pin_lookup, pin_version, failed_pin_total, opened_by, closed_by, closed_at, close_reason, allergies, created_at, updated_at, merged_into FROM table_sessions WHERE table_id = $1 AND status <> 'closed'
 `
@@ -1339,6 +1358,21 @@ func (q *Queries) ResolveSeatRequest(ctx context.Context, arg ResolveSeatRequest
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const sessionHasFoodWaiting = `-- name: SessionHasFoodWaiting :one
+SELECT EXISTS (
+  SELECT 1 FROM order_items oi JOIN orders o ON o.id = oi.order_id
+  WHERE o.session_id = $1 AND o.status = 'confirmed' AND oi.status IN ('sent', 'preparing', 'ready')
+)::bool AS waiting
+`
+
+// Play Game G-01: any of the table's confirmed dishes still Sent, Preparing or Ready.
+func (q *Queries) SessionHasFoodWaiting(ctx context.Context, sessionID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, sessionHasFoodWaiting, sessionID)
+	var waiting bool
+	err := row.Scan(&waiting)
+	return waiting, err
 }
 
 const setSessionAllergies = `-- name: SetSessionAllergies :one

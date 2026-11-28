@@ -21,6 +21,17 @@ export async function waiterAuth(phone: string, pin: string): Promise<string> {
   return `Bearer ${r.access_token}`;
 }
 
+// The same sign-in reused for 10 minutes (access tokens last 15), for specs that only need a
+// waiter's token many times: the server allows 10 sign-ins per account per 10 minutes.
+const signedIn = new Map<string, { auth: string; at: number }>();
+export async function sharedWaiterAuth(phone: string, pin: string): Promise<string> {
+  const hit = signedIn.get(phone);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.auth;
+  const auth = await waiterAuth(phone, pin);
+  signedIn.set(phone, { auth, at: Date.now() });
+  return auth;
+}
+
 export async function newGuest(qr: string): Promise<string> {
   const d = await call<{ device_token: string }>("POST", "/api/v1/guest/devices", null, { qr_code: qr });
   return `Device ${d.device_token}`;

@@ -17,5 +17,15 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        // lan.test reaches the test server like a phone on the Wi-Fi does: plain HTTP on an address
+        // that isn't localhost, so the page is not a secure context (see play.spec.ts).
+        launchOptions: { args: ["--host-resolver-rules=MAP lan.test 127.0.0.1"] },
+      },
+    },
+  ],
 });

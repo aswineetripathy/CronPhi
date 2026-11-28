@@ -4,7 +4,36 @@ The table-ordering system described in [PRD.md](PRD.md): a Go backend (a modular
 PostgreSQL) and React front-ends for guests, waiters and the kitchen. Phases 0 (Foundations),
 1 (floor and ordering), 2 (kitchen and billing), 3 (hardening) and **5 (P1 features)** are built (PRD
 §11.1), along with the **admin console** and **every remaining P1 requirement** (see [Remaining P1
-features](#remaining-p1-features)). Phase 4 is the pilot, which is operational.
+features](#remaining-p1-features)). Phase 4 is the pilot, which is operational. **Play Game While You
+Wait** ([its PRD](Play%20Game%20While%20You%20Wait.md)) is built too; see [below](#play-game-while-you-wait).
+
+## Play Game While You Wait
+
+Guests whose food is on its way see **PLAY GAME** on *My orders* (only on a phone that entered the
+table PIN, while the table is open, and while the admin switch in *Settings → Games while guests
+wait* is on). It opens a games hub inside the guest app with an always-visible bar: *← Back to my
+order* and the live order status. Guests pick a nickname, then create a room (name + a 4-digit room
+PIN, separate from the table PIN) or join one from any table. Two games: **Four in a Row** (2
+players) and **Colour Clash** (an original shedding card game, 2–6 players). While playing, the bar
+says when the food is ready or served, and checkout ends the game with "Your table has checked out".
+
+How it is built:
+
+| Part | Where | Notes |
+| --- | --- | --- |
+| Game server | `cmd/gamesvc`, `internal/games/{server,rules,names,feed}` | Separate binary; one goroutine per room; rules, timers, PIN lockouts and limits all on the server. Reads the outbox for checkouts and the outlet's switch; writes nothing to the database |
+| Tickets | `internal/games/ticket`, `internal/play` | `POST /api/v1/guest/sessions/{id}/game-ticket` signs an Ed25519 ticket (2 h) for a verified guest; the game server only needs the public key |
+| Pass-through | `internal/play` | The main server proxies `/games/ws` and `/games/healthz` to `GAMES_UPSTREAM`, so phones use one origin |
+| Game client | `games/godot` (Godot 4.7, GDScript) | Single-threaded web export, Compatibility renderer; built by `scripts/build-games.sh` into `web/public/games/<hash>/` with Brotli copies (≈7 MB on the wire, the build fails over 10 MB). Served with a strict CSP in a same-origin iframe |
+| Hub | `web/src/guest/Play.tsx` | Nickname, download progress and Retry, order bar, food alerts, ticket refresh |
+
+Running it: `go run ./cmd/gamesvc keys` prints a key pair. Give the main server `GAME_TICKET_KEY`
+and `GAMES_UPSTREAM` (e.g. `http://127.0.0.1:8090`); run `gamesvc` with `GAME_TICKET_PUBLIC_KEY`,
+`DATABASE_URL` and `GAMES_HTTP_ADDR`. Build the client with `GODOT=/path/to/godot
+scripts/build-games.sh` **before** `npm run build` (the export templates for 4.7.2 must be
+installed). The Docker image contains `/gamesvc` too. Without the key the button never shows;
+without the build or the game server the hub says games are unavailable. The local demo does all of
+this (set `GODOT` once to build the games).
 
 ## Admin console
 
@@ -488,6 +517,9 @@ All configuration is in environment variables; see `.env.example`.
 | `WEB_DIR` | Directory of the built web app (`web/dist`; `/web` in the Docker image). Unset: API only |
 | `TRUST_PROXY` | Set to `true` only behind the load balancer, so `X-Forwarded-For` is trusted |
 | `COOKIE_SECURE` | Defaults to on, and so does HSTS, unless `APP_ENV=dev` |
+| `GAME_TICKET_KEY` | Base64 Ed25519 seed for game tickets (`gamesvc keys`). Unset: no PLAY GAME |
+| `GAMES_UPSTREAM` | Address of the game server for the `/games/ws` pass-through, e.g. `http://127.0.0.1:8090` |
+| gamesvc: `GAME_TICKET_PUBLIC_KEY`, `DATABASE_URL`, `GAMES_HTTP_ADDR`, `ALLOWED_ORIGINS` | The matching public key; the same database (read only); listen address (default `:8090`); extra WebSocket origins |
 
 ## Notes and known limits
 

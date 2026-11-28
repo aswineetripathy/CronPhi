@@ -5,3 +5,6 @@ web/test-results
 web/playwright-report
 web/e2e/.state
 bin
+.demo
+.deploy
+web/public/games

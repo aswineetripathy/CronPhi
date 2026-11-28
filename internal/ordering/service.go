@@ -23,6 +23,8 @@ import (
 type Service struct {
 	db    *db.DB
 	floor *floor.Service
+	// GamesConfigured: the game ticket key is set, so PLAY GAME can work (Play Game PRD).
+	GamesConfigured bool
 }
 
 func NewService(d *db.DB, f *floor.Service) *Service { return &Service{db: d, floor: f} }
@@ -521,6 +523,14 @@ type GuestSession struct {
 	OpenRequests []string `json:"open_requests"`
 	// MergedInto is set when this table was merged into another: the phone now belongs there (W-35).
 	MergedInto *uuid.UUID `json:"merged_into,omitempty"`
+	// Games: whether PLAY GAME is offered here (Play Game PRD G-01, G-04), and the name this phone
+	// gave when asking for the table, for the nickname (G-10).
+	Games     GuestGames `json:"games"`
+	GuestName string     `json:"guest_name"`
+}
+
+type GuestGames struct {
+	Enabled bool `json:"enabled"`
 }
 
 // GuestSessionView: rounds, live item status and the running bill for a verified device (C-40, C-41).
@@ -553,6 +563,21 @@ func (s *Service) GuestSessionView(ctx context.Context, outletID, sessionID, dev
 		return GuestSession{}, err
 	}
 	out := GuestSession{Session: sv, Verified: sd.VerifiedAt != nil, Rounds: []OrderView{}, MyPending: []OrderView{}, OpenRequests: []string{}}
+	if s.GamesConfigured {
+		st, err := floor.Settings(ctx, q, outletID)
+		if err != nil {
+			return GuestSession{}, err
+		}
+		out.Games.Enabled = st.GamesEnabled
+	}
+	if out.Games.Enabled {
+		// Only the game screen uses the name, so skip the query when games are off.
+		if name, err := q.GetDeviceGuestName(ctx, dbgen.GetDeviceGuestNameParams{SessionID: &sessionID, GuestDeviceID: deviceID}); err == nil {
+			out.GuestName = name
+		} else if !db.IsNotFound(err) {
+			return GuestSession{}, err
+		}
+	}
 	reqs, err := q.ListSessionOpenServiceRequests(ctx, sessionID)
 	if err != nil {
 		return GuestSession{}, err
@@ -575,6 +600,15 @@ func (s *Service) GuestSessionView(ctx context.Context, outletID, sessionID, dev
 		out.Rounds = rounds
 		b := d.bill()
 		out.Bill = &b
+	}
+	if sv.Status == floor.SessionClosed {
+		// Each round carries its own allergy snapshot; clear those too (10.2). Staff views keep them.
+		for i := range out.Rounds {
+			out.Rounds[i].Allergies = nil
+		}
+		for i := range out.MyPending {
+			out.MyPending[i].Allergies = nil
+		}
 	}
 	return out, nil
 }

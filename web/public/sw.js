@@ -1,7 +1,7 @@
 // Service worker for the guest PWA (PRD 5.6): menu, images and app shell stay viewable on weak
 // Wi-Fi. Orders and every other API call always go to the network, so nothing is ever queued or
 // answered offline by mistake.
-const VERSION = "v1";
+const VERSION = "v2";
 const SHELL = `shell-${VERSION}`;
 const RUNTIME = `runtime-${VERSION}`;
 const SHELL_URLS = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png"];
@@ -40,6 +40,23 @@ async function cacheFirst(request) {
   return res;
 }
 
+// Game files: cache-first, and drop files of older builds once a newer one is in use.
+async function cacheGameFile(request, url) {
+  const hit = await caches.match(request);
+  if (hit) return hit;
+  const res = await fetch(request);
+  if (res.ok) {
+    const cache = await caches.open(RUNTIME);
+    await cache.put(request, res.clone());
+    const version = url.pathname.split("/")[2];
+    for (const key of await cache.keys()) {
+      const p = new URL(key.url).pathname;
+      if (p.startsWith("/games/") && p !== "/games/current.json" && p.split("/")[2] !== version) await cache.delete(key);
+    }
+  }
+  return res;
+}
+
 async function staleWhileRevalidate(request) {
   const cache = await caches.open(RUNTIME);
   const hit = await cache.match(request);
@@ -57,6 +74,18 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return; // orders, PINs, etc.: network only
   const url = new URL(req.url);
 
+  if (url.origin === self.location.origin && url.pathname.startsWith("/games/")) {
+    // Games (Play Game PRD 7.1): each build lives in its own versioned directory, so it is cached
+    // on first use and opens from the cache next time. current.json names the build; the game
+    // server's paths are never cached.
+    if (url.pathname === "/games/ws" || url.pathname === "/games/healthz") return;
+    if (url.pathname === "/games/current.json") {
+      event.respondWith(networkFirst(req));
+      return;
+    }
+    event.respondWith(cacheGameFile(req, url));
+    return;
+  }
   if (req.mode === "navigate") {
     event.respondWith(networkFirst(req, "/index.html"));
     return;

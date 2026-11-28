@@ -2,13 +2,17 @@
 package config
 
 import (
+	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aswineetripathy/cronphi/internal/games/ticket"
 )
 
 type Config struct {
@@ -30,6 +34,11 @@ type Config struct {
 	LogLevel        string
 	// WebDir, when set, is the built web app (web/dist) served at / alongside the API.
 	WebDir string
+	// GameTicketKey signs game tickets (Play Game PRD 6.2); without it, games are unavailable.
+	GameTicketKey ed25519.PrivateKey
+	// GamesUpstream, when set, is the game server (gamesvc) that /games/ws and /games/healthz are
+	// passed to. In production the load balancer may route /games/ws to it directly instead.
+	GamesUpstream *url.URL
 }
 
 // Load reads configuration from the environment and validates it.
@@ -75,6 +84,19 @@ func Load() (*Config, error) {
 	}
 	if c.LookupKey, err = getkey("LOOKUP_KEY", 32, false); err != nil {
 		errs = append(errs, err)
+	}
+	if v := os.Getenv("GAME_TICKET_KEY"); v != "" {
+		if c.GameTicketKey, err = ticket.PrivateKeyFromSeed(v); err != nil {
+			errs = append(errs, fmt.Errorf("GAME_TICKET_KEY %w", err))
+		}
+	}
+	if v := os.Getenv("GAMES_UPSTREAM"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("GAMES_UPSTREAM must be an http(s) URL, got %q", v))
+		} else {
+			c.GamesUpstream = u
+		}
 	}
 	if c.Env != "dev" && c.Env != "prod" && c.Env != "test" {
 		errs = append(errs, fmt.Errorf("APP_ENV must be dev, test or prod, got %q", c.Env))

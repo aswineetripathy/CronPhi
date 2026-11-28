@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { errorMessage } from "../api/client";
 import type { Order } from "../api/types";
 import { BillView, ErrorAlert, Modal, RoundCard, timeOf } from "../components/ui";
@@ -10,15 +10,29 @@ import { useSession } from "./Session";
 
 /** My orders: every round with live item status (C-40). */
 export function OrdersTab() {
-  const { data } = useSession();
+  const { data, sessionId } = useSession();
   const loc = useLocation();
   const placed = (loc.state as { placedRound?: number } | null)?.placedRound;
   const waitingPIN = data.my_pending.filter((o) => o.status === "pending_pin");
   const waitingWaiter = data.my_pending.filter((o) => o.status === "pending_approval");
   const declined = data.my_pending.filter((o) => o.status === "rejected");
+  // G-01 / G-02: PLAY GAME while any of the table's dishes is on its way.
+  const foodWaiting = data.rounds.some((r) => r.items.some((i) => i.status === "sent" || i.status === "preparing" || i.status === "ready"));
+  const canPlay = data.games.enabled && data.verified && data.session.status !== "closed" && foodWaiting;
   return (
     <main className="page stack">
       <h1>Orders</h1>
+      {canPlay && (
+        <section className="g-feature g-play-card" aria-labelledby="play-h">
+          <Zigzag className="g-zig" />
+          <h2 id="play-h">Waiting for your food?</h2>
+          <p>Play a quick game with friends at your table or any table here. Your order keeps going.</p>
+          <Link className="btn" to={`/s/${sessionId}/play`}>
+            PLAY GAME
+            <ArrowIcon />
+          </Link>
+        </section>
+      )}
       {placed && (
         <div className="alert alert-ok" role="status">
           Round {placed} sent to the kitchen.

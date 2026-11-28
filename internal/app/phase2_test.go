@@ -266,6 +266,13 @@ func TestFullMealEndToEnd(t *testing.T) {
 	if gv := guest.must(200, "GET", "/api/v1/guest/sessions/"+sid, nil); gv["session"].(map[string]any)["status"] != "closed" || gv["session"].(map[string]any)["allergies"] != nil {
 		t.Fatalf("closed session must not show allergies to guests: %v", gv["session"])
 	}
+	// Nowhere in the guest's view, including each round's own snapshot (10.2); staff still see it.
+	if r := guest.do("GET", "/api/v1/guest/sessions/"+sid, nil); r.Status != 200 || strings.Contains(string(r.Body), "peanuts") {
+		t.Fatalf("closed session leaks allergy text to the guest: %d %s", r.Status, r.Body)
+	}
+	if r := waiter.do("GET", "/api/v1/staff/sessions/"+sid, nil); r.Status != 200 || !strings.Contains(string(r.Body), "peanuts") {
+		t.Fatalf("staff lost the allergy on a closed session: %d", r.Status)
+	}
 	if r := f.guest().do("GET", "/api/v1/guest/sessions/"+sid+"/bill", nil); r.Status != 404 {
 		t.Fatalf("a phone that wasn't at the table read the bill: %d", r.Status)
 	}

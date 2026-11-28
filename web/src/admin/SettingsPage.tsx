@@ -82,6 +82,17 @@ export function SettingsPage() {
 
         <DietaryTags tags={f.settings.dietary_tags ?? []} onChange={(dietary_tags) => setS({ dietary_tags })} />
 
+        <section className="card stack" aria-labelledby="g-h">
+          <h2 id="g-h">Games while guests wait</h2>
+          <label className="row" style={{ fontWeight: 400 }}>
+            <input type="checkbox" checked={f.settings.games_enabled ?? true} onChange={(e) => setS({ games_enabled: e.target.checked })} />
+            Show PLAY GAME to guests whose food is on its way
+          </label>
+          <p className="small muted" style={{ margin: 0 }}>
+            Turning it off hides the button and stops new rooms; games already running finish.
+          </p>
+        </section>
+
         <section className="card stack" aria-labelledby="l-h">
           <h2 id="l-h">Service and security limits</h2>
           <div className="field">

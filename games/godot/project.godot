@@ -1,0 +1,42 @@
+; Engine configuration file.
+; CronPhi games: one Godot 4 project with every game as its own scene (Play Game PRD section 5).
+; Single-threaded web export, Compatibility renderer, 2D only, low-processor mode.
+
+config_version=5
+
+[application]
+
+config/name="CronPhi Games"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+run/low_processor_mode=true
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0.956863, 0.721569, 0.682353, 1)
+
+[display]
+
+window/size/viewport_width=390
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/dpi/allow_hidpi=true
+window/handheld/orientation=1
+
+[gui]
+
+common/snap_controls_to_pixels=true
+
+[input_devices]
+
+pointing/emulate_mouse_from_touch=true
+
+[physics]
+
+common/physics_ticks_per_second=30
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.956863, 0.721569, 0.682353, 1)
+2d/snap/snap_2d_transforms_to_pixel=false

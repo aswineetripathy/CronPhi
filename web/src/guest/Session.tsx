@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { Link, NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
+import { Link, NavLink, Outlet, useMatch, useNavigate, useParams } from "react-router-dom";
 import { ApiError, NetworkError, errorMessage } from "../api/client";
 import type { GuestSession, Menu } from "../api/types";
 import { BillView, ErrorAlert } from "../components/ui";
@@ -46,6 +46,8 @@ export function SessionShell() {
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outletName, setOutletName] = useState("");
+  const playing = useMatch("/s/:sid/play") !== null;
+  const [checkoutSeen, setCheckoutSeen] = useState(false);
   useEffect(() => {
     guest
       .outlet()
@@ -133,6 +135,18 @@ export function SessionShell() {
     [sessionId, data, menu, cart, setCart, reloadSession, outletName],
   );
 
+  if (ended === "closed" && playing && !checkoutSeen) {
+    // G-52: the table checked out mid-game; the game server removes the player too.
+    return (
+      <main className="page stack">
+        <h1>Your table has checked out</h1>
+        <p className="muted">Thanks for playing! Your final bill is ready.</p>
+        <button className="btn-primary btn-block" onClick={() => setCheckoutSeen(true)}>
+          See your bill
+        </button>
+      </main>
+    );
+  }
   if (ended === "closed") return <ThankYou sessionId={sessionId} />;
   if (ended === "gone") {
     return (
@@ -162,7 +176,8 @@ export function SessionShell() {
         </div>
       )}
       <TrainingBanner api={guestApi} />
-      <header className="topbar spread">
+      {!playing && (
+        <header className="topbar spread">
         <strong className="g-table-pill">Table {value.data.session.table_number}</strong>
         {!value.data.verified ? (
           <span className="small muted">PIN needed at your first order</span>
@@ -173,8 +188,10 @@ export function SessionShell() {
         ) : (
           <CallWaiter sessionId={sessionId} onDone={reloadSession} />
         )}
-      </header>
+        </header>
+      )}
       <Outlet />
+      {!playing && (
       <nav className="tabs" aria-label="Sections">
         <NavLink to={`/s/${sessionId}`} end>
           <MenuIcon />
@@ -201,6 +218,7 @@ export function SessionShell() {
           Bill
         </NavLink>
       </nav>
+      )}
     </Ctx.Provider>
   );
 }
@@ -269,6 +287,8 @@ function offlinePlaceholder(sessionId: string): GuestSession {
     bill: null,
     my_pending: [],
     open_requests: [],
+    games: { enabled: false },
+    guest_name: "",
   };
 }
 
