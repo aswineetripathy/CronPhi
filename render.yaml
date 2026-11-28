@@ -1,0 +1,29 @@
+# Render Blueprint for the free cloud demo (see deploy/README.md).
+# The database is a free Neon Postgres; paste its connection string as DATABASE_URL.
+services:
+  - type: web
+    name: cronphi
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    healthCheckPath: /readyz
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: prod
+      - key: LOG_LEVEL
+        value: info
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: LOOKUP_KEY
+        sync: false
+      - key: GAME_TICKET_KEY
+        sync: false
+      - key: GAME_TICKET_PUBLIC_KEY
+        sync: false
