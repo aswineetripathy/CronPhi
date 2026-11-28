@@ -11,7 +11,7 @@ import { useDebounced, useLive } from "../live/useLive";
 import { guest, guestApi, guestHeader, guestProtocolAuth } from "./api";
 import { TrainingBanner } from "../components/TrainingBanner";
 import type { BillDoc } from "../api/types";
-import { BellIcon, BillIcon, CartIcon, MenuIcon, OrdersIcon } from "./icons";
+import { BellIcon, BillIcon, CartIcon, GameIcon, MenuIcon, OrdersIcon } from "./icons";
 
 interface SessionCtx {
   sessionId: string;
@@ -168,6 +168,9 @@ export function SessionShell() {
     );
   }
   const count = cart.entries.reduce((n, e) => n + e.qty, 0);
+  // PLAY GAME is always one tap away at a seated table (no need to order first); the game screen
+  // asks for the table PIN if this phone hasn't entered it yet.
+  const canPlay = value.data.games.enabled && value.data.session.status !== "closed";
   return (
     <Ctx.Provider value={value}>
       {(live.status === "offline" || offline) && (
@@ -192,7 +195,7 @@ export function SessionShell() {
       )}
       <Outlet />
       {!playing && (
-      <nav className="tabs" aria-label="Sections">
+      <nav className={"tabs" + (canPlay ? " tabs-5" : "")} aria-label="Sections">
         <NavLink to={`/s/${sessionId}`} end>
           <MenuIcon />
           Menu
@@ -217,6 +220,12 @@ export function SessionShell() {
           <BillIcon />
           Bill
         </NavLink>
+        {canPlay && (
+          <NavLink to={`/s/${sessionId}/play`}>
+            <GameIcon />
+            Play
+          </NavLink>
+        )}
       </nav>
       )}
     </Ctx.Provider>

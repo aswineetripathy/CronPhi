@@ -16,16 +16,15 @@ export function OrdersTab() {
   const waitingPIN = data.my_pending.filter((o) => o.status === "pending_pin");
   const waitingWaiter = data.my_pending.filter((o) => o.status === "pending_approval");
   const declined = data.my_pending.filter((o) => o.status === "rejected");
-  // G-01 / G-02: PLAY GAME while any of the table's dishes is on its way.
-  const foodWaiting = data.rounds.some((r) => r.items.some((i) => i.status === "sent" || i.status === "preparing" || i.status === "ready"));
-  const canPlay = data.games.enabled && data.verified && data.session.status !== "closed" && foodWaiting;
+  // G-01: PLAY GAME at any seated table, before or after ordering (the game asks for the PIN if needed).
+  const canPlay = data.games.enabled && data.session.status !== "closed";
   return (
     <main className="page stack">
       <h1>Orders</h1>
       {canPlay && (
         <section className="g-feature g-play-card" aria-labelledby="play-h">
           <Zigzag className="g-zig" />
-          <h2 id="play-h">Waiting for your food?</h2>
+          <h2 id="play-h">Play a game</h2>
           <p>Play a quick game with friends at your table or any table here. Your order keeps going.</p>
           <Link className="btn" to={`/s/${sessionId}/play`}>
             PLAY GAME

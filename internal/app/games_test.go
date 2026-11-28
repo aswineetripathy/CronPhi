@@ -205,8 +205,8 @@ func TestPlayFromTheTablePage(t *testing.T) {
 		}
 		return tv["games"] == true
 	}
-	if games() {
-		t.Fatal("no PLAY GAME before any dish is on its way")
+	if !games() {
+		t.Fatal("PLAY GAME as soon as the table is seated, before any order")
 	}
 	placed := asha.must(201, "POST", "/api/v1/guest/sessions/"+sid+"/orders", map[string]any{"items": []any{f.colaLine(1)}, "pin": pin}, "Idempotency-Key", "tp1")
 	if !games() {
@@ -265,15 +265,11 @@ func TestPlayFromTheTablePage(t *testing.T) {
 		t.Fatalf("locked phone with the right PIN: %d", r.Status)
 	}
 
-	// Nothing on its way any more (voided): the button goes. Games off: it goes too.
+	// Nothing on its way any more (voided): the table can still play. Games off: the button goes.
 	item := placed["order"].(map[string]any)["items"].([]any)[0].(map[string]any)["id"].(string)
 	w.must(204, "POST", "/api/v1/staff/order-items/"+item+"/void", map[string]any{"reason": "changed mind"})
-	if games() {
-		t.Fatal("no PLAY GAME when nothing is on its way")
-	}
-	asha.must(201, "POST", "/api/v1/guest/sessions/"+sid+"/orders", map[string]any{"items": []any{f.colaLine(1)}}, "Idempotency-Key", "tp2")
 	if !games() {
-		t.Fatal("PLAY GAME again with a new dish on its way")
+		t.Fatal("PLAY GAME stays while the table is seated, food or not")
 	}
 	f.admin.must(200, "PATCH", "/api/v1/admin/settings", map[string]any{"settings": map[string]any{"games_enabled": false}})
 	if games() {
@@ -281,61 +277,69 @@ func TestPlayFromTheTablePage(t *testing.T) {
 	}
 }
 
-// PLAY GAME from the table list ("Choose your table"): an occupied table with a dish on its way is
-// marked games; tapping it asks for the table PIN, and only the right PIN lets the phone play.
-func TestPlayFromTheTableList(t *testing.T) {
+// Friends join from the table list ("Choose your table"): an occupied table can be picked, and
+// the table PIN is asked at once (there is no QR code to show the phone is at the table). The right
+// PIN puts the phone on the table, verified: it sees the table's orders and can play at once,
+// with no order of its own and no food on its way.
+func TestJoinFromTheTableList(t *testing.T) {
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	f := newFixture(t, func(c *config.Config) { c.GameTicketKey = priv })
 	tableID := f.tables["T4"]["id"].(string)
 	asha := f.guest()
 	sid, pin := f.seat(t, asha, "T4", 2)
 	friend := f.guest()
-	listed := func() bool {
+	listed := func() map[string]any {
 		t.Helper()
 		for _, a := range friend.must(200, "GET", "/api/v1/guest/tables", nil)["areas"].([]any) {
 			for _, x := range a.(map[string]any)["tables"].([]any) {
 				if tb := x.(map[string]any); tb["id"] == tableID {
-					return tb["games"] == true
+					return tb
 				}
 			}
 		}
 		t.Fatal("T4 not in the list")
-		return false
+		return nil
 	}
-	if listed() {
-		t.Fatal("no PLAY GAME in the list before any dish is on its way")
+	if tb := listed(); tb["session_active"] != true || tb["games"] != true {
+		t.Fatalf("a seated table offers joining and games before any order: %v", tb)
 	}
-	if r := friend.do("POST", "/api/v1/guest/tables/"+tableID+"/play", map[string]any{"pin": pin}); r.Status != 409 || r.errCode(t) != "games_unavailable" {
-		t.Fatalf("play with nothing on its way: %d %s", r.Status, r.Body)
+	// A free table has nobody to join.
+	if r := friend.do("POST", "/api/v1/guest/tables/"+f.tables["T2"]["id"].(string)+"/join", map[string]any{"pin": pin}); r.Status != 409 || r.errCode(t) != "no_session" {
+		t.Fatalf("join a free table: %d %s", r.Status, r.Body)
 	}
-	asha.must(201, "POST", "/api/v1/guest/sessions/"+sid+"/orders", map[string]any{"items": []any{f.colaLine(1)}, "pin": pin}, "Idempotency-Key", "tl1")
-	if !listed() {
-		t.Fatal("PLAY GAME in the list while a dish is on its way")
-	}
-	// A free table is never offered.
-	if r := friend.do("POST", "/api/v1/guest/tables/"+f.tables["T2"]["id"].(string)+"/play", map[string]any{"pin": pin}); r.Status != 409 {
-		t.Fatalf("play at a free table: %d", r.Status)
+	if r := friend.do("POST", "/api/v1/guest/tables/"+tableID+"/join", map[string]any{"pin": "12"}); r.Status != 400 {
+		t.Fatalf("malformed PIN: %d", r.Status)
 	}
 	wrong := "9753"
 	if pin == wrong {
 		wrong = "9754"
 	}
-	if r := friend.do("POST", "/api/v1/guest/tables/"+tableID+"/play", map[string]any{"pin": wrong}); r.Status != 422 || r.errCode(t) != "pin_incorrect" {
+	if r := friend.do("POST", "/api/v1/guest/tables/"+tableID+"/join", map[string]any{"pin": wrong}); r.Status != 422 || r.errCode(t) != "pin_incorrect" {
 		t.Fatalf("wrong PIN: %d %s", r.Status, r.Body)
+	}
+	// A wrong PIN doesn't let the phone see the table's orders or play.
+	if gv := friend.must(200, "GET", "/api/v1/guest/sessions/"+sid, nil); gv["verified"] != false {
+		t.Fatalf("unverified after a wrong PIN: %v", gv["verified"])
 	}
 	if r := friend.do("POST", "/api/v1/guest/sessions/"+sid+"/game-ticket", map[string]any{"nickname": "Kabir"}); r.Status != 403 {
 		t.Fatalf("ticket after a wrong PIN: %d", r.Status)
 	}
-	p := friend.must(200, "POST", "/api/v1/guest/tables/"+tableID+"/play", map[string]any{"pin": pin})
+	p := friend.must(200, "POST", "/api/v1/guest/tables/"+tableID+"/join", map[string]any{"pin": pin})
 	if p["session_id"] != sid || p["table_number"] != "T4" {
-		t.Fatalf("play %v", p)
+		t.Fatalf("join %v", p)
 	}
+	if gv := friend.must(200, "GET", "/api/v1/guest/sessions/"+sid, nil); gv["verified"] != true || gv["games"].(map[string]any)["enabled"] != true {
+		t.Fatalf("joined phone: verified %v games %v", gv["verified"], gv["games"])
+	}
+	// Nobody at the table has ordered: playing works anyway.
 	if tr := friend.must(200, "POST", "/api/v1/guest/sessions/"+sid+"/game-ticket", map[string]any{"nickname": "Kabir"}); tr["table"] != "T4" {
 		t.Fatalf("ticket %v", tr)
 	}
-	// Games off: the list stops offering it.
+	// Joining again is harmless (already on the table).
+	friend.must(200, "POST", "/api/v1/guest/tables/"+tableID+"/join", map[string]any{"pin": pin})
+	// Games off: still joinable, but no PLAY GAME.
 	f.admin.must(200, "PATCH", "/api/v1/admin/settings", map[string]any{"settings": map[string]any{"games_enabled": false}})
-	if listed() {
-		t.Fatal("no PLAY GAME in the list when the admin turned games off")
+	if tb := listed(); tb["session_active"] != true || tb["games"] != false {
+		t.Fatalf("games off: %v", tb)
 	}
 }

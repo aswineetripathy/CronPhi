@@ -48,8 +48,8 @@ All requirements are P0 (needed for launch) unless marked otherwise.
 
 | ID | Requirement |
 | --- | --- |
-| G-01 | The button shows on the guest's My orders screen when the device is verified for an active table session and at least one of the table's items is Sent, Preparing or Ready. |
-| G-02 | When no item is waiting (all Served or Voided), the button hides. A game already in progress is not interrupted. |
+| G-01 | PLAY GAME is offered as soon as a table is seated, with no need to order first: a Play tab in the guest app's bottom bar, a card on My orders, on the table page (QR) and on the table picker. A phone that hasn't entered the table PIN is asked for it before it can play (changed 2026-11-28: groups of friends play together from the start). |
+| G-02 | The button hides when the table's session closes. A game already in progress is not interrupted by food being served. |
 | G-03 | Tapping it opens the game hub at `/play` inside the PWA. The Godot files are downloaded only now, never when the menu loads. |
 | G-04 | The button is hidden for every outlet if the admin turns the feature off (one on/off setting in the admin console). |
 

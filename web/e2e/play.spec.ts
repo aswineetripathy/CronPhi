@@ -284,25 +284,31 @@ test("Colour Clash: draw, keep and turns work through the canvas", async ({ brow
   await B.ctx.close();
 });
 
-test("PLAY GAME only shows while food is on its way, and only for a verified phone", async ({ browser }) => {
+test("PLAY GAME is there as soon as the table is seated: no order needed, the PIN first", async ({ browser }) => {
   const s = seed();
   const waiter = await waiterAuth(s.apiWaiterPhone, s.apiWaiterPin);
-  // Seated but no order yet (and not PIN-verified): no button.
+  // Seated, no order yet and not PIN-verified: the Play tab and the My orders card are there.
   const token = await newGuest(s.qrT12);
-  const { sid } = await seat(s.qrT12, token, waiter);
+  const { sid, pin } = await seat(s.qrT12, token, waiter);
   opened.push({ sid, waiter });
   const ctx = await phone(browser, token, sid, "T12");
   const p = await ctx.newPage();
   await p.goto(`/s/${sid}/orders`);
   await expect(p.getByRole("heading", { name: "Orders" })).toBeVisible();
-  await expect(p.getByRole("link", { name: /PLAY GAME/ })).toHaveCount(0);
+  await expect(p.getByRole("link", { name: /PLAY GAME/ })).toBeVisible();
+  // The Play tab asks for the table PIN, then the games (no order placed).
+  await p.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Play" }).click();
+  await expect(p.getByRole("heading", { name: "Play with table T12." })).toBeVisible();
+  const pad = p.getByRole("dialog", { name: "Enter the table PIN" });
+  for (const d of pin) await pad.getByRole("button", { name: d, exact: true }).click();
+  await expect(p.getByLabel("Your nickname")).toBeVisible();
   await ctx.close();
-  // Nor on the table page for someone else scanning the QR code: nothing is on its way yet.
+  // The table page offers PLAY GAME too, for someone else scanning the QR code.
   const other = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
   const q = await other.newPage();
   await q.goto(`/t/${s.qrT12}`);
   await expect(q.getByRole("button", { name: "Join this table" })).toBeVisible();
-  await expect(q.getByRole("button", { name: /PLAY GAME/ })).toHaveCount(0);
+  await expect(q.getByRole("button", { name: /PLAY GAME/ })).toBeVisible();
   await other.close();
 });
 
@@ -349,30 +355,40 @@ test("PLAY GAME on the table page: a friend at the table scans the QR, enters th
   await ctx.close();
 });
 
-test("PLAY GAME on the table list: a friend picks the busy table, enters its PIN and plays", async ({ browser }) => {
+test("Friends join from the table list: pick the busy table, enter its PIN, order and play together", async ({ browser }) => {
   const s = seed();
   const waiter = await waiterAuth(s.apiWaiterPhone, s.apiWaiterPin);
-  const a = await seatedGuest(s.qrT12, waiter, "list-play");
+  // Asha is seated at T12 and hasn't ordered anything.
+  const token = await newGuest(s.qrT12);
+  const a = await seat(s.qrT12, token, waiter);
+  opened.push({ sid: a.sid, waiter });
 
-  // A new phone opens the outlet without a QR code: T12 is marked PLAY GAME (food is on its way).
+  // Her friend opens the outlet without a QR code: T12 can be joined, with games.
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
   const p = await ctx.newPage();
   await p.goto("/");
   await expect(p.getByRole("heading", { name: "Choose your table" })).toBeVisible();
-  const tile = p.getByRole("link", { name: /^T12 PLAY GAME$/ });
+  await expect(p.getByRole("heading", { name: "Here with friends?" })).toBeVisible();
+  const tile = p.getByRole("link", { name: /^T12 Join · Play$/ });
   await expect(tile).toBeVisible();
   expect((await new AxeBuilder({ page: p }).withTags(TAGS).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
 
   // The PIN comes first; a wrong one doesn't let the phone in.
   await tile.click();
-  await expect(p.getByRole("heading", { name: "Play at table T12" })).toBeVisible();
+  await expect(p.getByRole("heading", { name: "Join table T12" })).toBeVisible();
   const pad = p.getByRole("dialog", { name: "Enter the table PIN" });
   await expect(pad).toBeVisible();
   const wrong = a.pin === "9753" ? "9754" : "9753";
   for (const d of wrong) await pad.getByRole("button", { name: d, exact: true }).click();
   await expect(pad.getByRole("alert")).toContainText("attempts left");
   for (const d of a.pin) await pad.getByRole("button", { name: d, exact: true }).click();
-  await expect(p).toHaveURL(new RegExp(`/s/${a.sid}/play$`));
-  await expect(p.getByLabel("Your nickname")).toHaveValue("Guest T12");
+
+  // On the table with Asha: the menu, and the Play tab straight into the games (already verified).
+  await expect(p).toHaveURL(new RegExp(`/s/${a.sid}$`));
+  await expect(p.getByText("Table T12")).toBeVisible();
+  await p.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Play" }).click();
+  await expect(p.getByLabel("Your nickname")).toBeVisible();
+  const ses = await call<{ session: { devices: { verified: boolean }[] } }>("GET", `/api/v1/staff/sessions/${a.sid}`, waiter);
+  expect(ses.session.devices.filter((d) => d.verified)).toHaveLength(1); // the friend; Asha hasn't entered the PIN
   await ctx.close();
 });

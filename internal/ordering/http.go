@@ -43,7 +43,7 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/guest/sessions/{id}/orders/quote", identity.Guard(guest, h.quote))
 	mux.Handle("POST /api/v1/guest/sessions/{id}/orders", identity.Guard(guest, h.placeGuest))
 	mux.Handle("POST /api/v1/guest/sessions/{id}/verify", identity.Guard(guest, h.verifyGuest))
-	mux.Handle("POST /api/v1/guest/tables/{table_id}/play", identity.Guard(guest, h.playAtTable))
+	mux.Handle("POST /api/v1/guest/tables/{table_id}/join", identity.Guard(guest, h.joinWithPIN))
 	mux.Handle("GET /api/v1/guest/sessions/{id}", identity.Guard(guest, h.guestSession))
 
 	mux.Handle("GET /api/v1/staff/sessions/{id}", identity.Guard(floorStaff, h.staffSession))
@@ -202,10 +202,12 @@ func (h *Handlers) verifyGuest(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// playAtTable: POST /guest/tables/{table_id}/play — PLAY GAME from the table picker. The phone
-// joins the table's session and must enter the table PIN (same rules as verifyGuest). Offered only
-// while games are on at that table, so it is not a way to join any table from the list.
-func (h *Handlers) playAtTable(w http.ResponseWriter, r *http.Request) error {
+// joinWithPIN: POST /guest/tables/{table_id}/join — a phone picks an occupied table from the list
+// (no QR code) to join friends there. Without the QR code there is no sign the phone is at the
+// table, so the table PIN is required at once (same rules as verifyGuest: per-device lockout,
+// table-wide regeneration, per-IP limit). With the right PIN the phone is in, verified: it can see
+// the table's orders, order and play.
+func (h *Handlers) joinWithPIN(w http.ResponseWriter, r *http.Request) error {
 	tableID, err := httpx.PathUUID(r, "table_id")
 	if err != nil {
 		return err
@@ -218,7 +220,7 @@ func (h *Handlers) playAtTable(w http.ResponseWriter, r *http.Request) error {
 	if blocked, retry := h.pinFailuresByIP.Blocked(httpx.ClientIP(r.Context()).String()); blocked {
 		return httpx.TooManyRequests(retry)
 	}
-	sessionID, err := h.svc.floor.GamesSession(r.Context(), p.OutletID, tableID)
+	sessionID, err := h.svc.floor.OpenSessionOfTable(r.Context(), p.OutletID, tableID)
 	if err != nil {
 		return err
 	}
