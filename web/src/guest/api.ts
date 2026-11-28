@@ -45,6 +45,9 @@ export const guest = {
   /** The table PIN without placing an order (to play a game from the table page). */
   verify: (sessionId: string, pin: string) =>
     guestApi.post<{ verified: boolean }>(`/api/v1/guest/sessions/${enc(sessionId)}/verify`, { pin }),
+  /** PLAY GAME from the table list: join that table's games with its PIN. */
+  playAtTable: (tableId: string, pin: string) =>
+    guestApi.post<{ session_id: string; table_number: string }>(`/api/v1/guest/tables/${enc(tableId)}/play`, { pin }),
   session: (id: string) => guestApi.get<GuestSession>(`/api/v1/guest/sessions/${enc(id)}`),
   outlet: () => guestApi.get<{ name: string }>("/api/v1/outlet"),
   setAllergies: (id: string, allergies: string) => guestApi.put<SessionView>(`/api/v1/guest/sessions/${enc(id)}/allergies`, { allergies }),

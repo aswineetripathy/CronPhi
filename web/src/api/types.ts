@@ -80,7 +80,8 @@ export interface GuestTable {
 
 export interface PickerArea {
   name: string;
-  tables: { id: UUID; number: string; session_active: boolean }[];
+  /** games: PLAY GAME is offered for this occupied table (games on, a dish on its way). */
+  tables: { id: UUID; number: string; session_active: boolean; games: boolean }[];
 }
 
 export type SeatRequestStatus = "pending" | "confirmed" | "rejected" | "moved" | "expired";

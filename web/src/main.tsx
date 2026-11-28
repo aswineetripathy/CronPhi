@@ -1,7 +1,7 @@
 import { StrictMode, Suspense, lazy, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Outlet, Route, Routes } from "react-router-dom";
-import { Home, TableEntry, Waiting } from "./guest/Entry";
+import { Home, PickPlay, TableEntry, Waiting } from "./guest/Entry";
 import { CartTab } from "./guest/CartTab";
 import { MenuTab } from "./guest/MenuTab";
 import { BillTab, OrdersTab } from "./guest/OrdersTab";
@@ -50,6 +50,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/" element={<Home />} />
           <Route path="/t/:code" element={<TableEntry />} />
           <Route path="/pick/:tableId" element={<TableEntry />} />
+          <Route path="/pick/:tableId/play" element={<PickPlay />} />
           <Route path="/wait/:id" element={<Waiting />} />
           <Route path="/s/:sid" element={<SessionShell />}>
             <Route index element={<MenuTab />} />

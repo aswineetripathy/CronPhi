@@ -348,3 +348,31 @@ test("PLAY GAME on the table page: a friend at the table scans the QR, enters th
   await expect(p.getByRole("dialog", { name: "Enter the table PIN" })).toHaveCount(0);
   await ctx.close();
 });
+
+test("PLAY GAME on the table list: a friend picks the busy table, enters its PIN and plays", async ({ browser }) => {
+  const s = seed();
+  const waiter = await waiterAuth(s.apiWaiterPhone, s.apiWaiterPin);
+  const a = await seatedGuest(s.qrT12, waiter, "list-play");
+
+  // A new phone opens the outlet without a QR code: T12 is marked PLAY GAME (food is on its way).
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+  const p = await ctx.newPage();
+  await p.goto("/");
+  await expect(p.getByRole("heading", { name: "Choose your table" })).toBeVisible();
+  const tile = p.getByRole("link", { name: /^T12 PLAY GAME$/ });
+  await expect(tile).toBeVisible();
+  expect((await new AxeBuilder({ page: p }).withTags(TAGS).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+
+  // The PIN comes first; a wrong one doesn't let the phone in.
+  await tile.click();
+  await expect(p.getByRole("heading", { name: "Play at table T12" })).toBeVisible();
+  const pad = p.getByRole("dialog", { name: "Enter the table PIN" });
+  await expect(pad).toBeVisible();
+  const wrong = a.pin === "9753" ? "9754" : "9753";
+  for (const d of wrong) await pad.getByRole("button", { name: d, exact: true }).click();
+  await expect(pad.getByRole("alert")).toContainText("attempts left");
+  for (const d of a.pin) await pad.getByRole("button", { name: d, exact: true }).click();
+  await expect(p).toHaveURL(new RegExp(`/s/${a.sid}/play$`));
+  await expect(p.getByLabel("Your nickname")).toHaveValue("Guest T12");
+  await ctx.close();
+});

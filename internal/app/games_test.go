@@ -280,3 +280,62 @@ func TestPlayFromTheTablePage(t *testing.T) {
 		t.Fatal("no PLAY GAME when the admin turned games off")
 	}
 }
+
+// PLAY GAME from the table list ("Choose your table"): an occupied table with a dish on its way is
+// marked games; tapping it asks for the table PIN, and only the right PIN lets the phone play.
+func TestPlayFromTheTableList(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	f := newFixture(t, func(c *config.Config) { c.GameTicketKey = priv })
+	tableID := f.tables["T4"]["id"].(string)
+	asha := f.guest()
+	sid, pin := f.seat(t, asha, "T4", 2)
+	friend := f.guest()
+	listed := func() bool {
+		t.Helper()
+		for _, a := range friend.must(200, "GET", "/api/v1/guest/tables", nil)["areas"].([]any) {
+			for _, x := range a.(map[string]any)["tables"].([]any) {
+				if tb := x.(map[string]any); tb["id"] == tableID {
+					return tb["games"] == true
+				}
+			}
+		}
+		t.Fatal("T4 not in the list")
+		return false
+	}
+	if listed() {
+		t.Fatal("no PLAY GAME in the list before any dish is on its way")
+	}
+	if r := friend.do("POST", "/api/v1/guest/tables/"+tableID+"/play", map[string]any{"pin": pin}); r.Status != 409 || r.errCode(t) != "games_unavailable" {
+		t.Fatalf("play with nothing on its way: %d %s", r.Status, r.Body)
+	}
+	asha.must(201, "POST", "/api/v1/guest/sessions/"+sid+"/orders", map[string]any{"items": []any{f.colaLine(1)}, "pin": pin}, "Idempotency-Key", "tl1")
+	if !listed() {
+		t.Fatal("PLAY GAME in the list while a dish is on its way")
+	}
+	// A free table is never offered.
+	if r := friend.do("POST", "/api/v1/guest/tables/"+f.tables["T2"]["id"].(string)+"/play", map[string]any{"pin": pin}); r.Status != 409 {
+		t.Fatalf("play at a free table: %d", r.Status)
+	}
+	wrong := "9753"
+	if pin == wrong {
+		wrong = "9754"
+	}
+	if r := friend.do("POST", "/api/v1/guest/tables/"+tableID+"/play", map[string]any{"pin": wrong}); r.Status != 422 || r.errCode(t) != "pin_incorrect" {
+		t.Fatalf("wrong PIN: %d %s", r.Status, r.Body)
+	}
+	if r := friend.do("POST", "/api/v1/guest/sessions/"+sid+"/game-ticket", map[string]any{"nickname": "Kabir"}); r.Status != 403 {
+		t.Fatalf("ticket after a wrong PIN: %d", r.Status)
+	}
+	p := friend.must(200, "POST", "/api/v1/guest/tables/"+tableID+"/play", map[string]any{"pin": pin})
+	if p["session_id"] != sid || p["table_number"] != "T4" {
+		t.Fatalf("play %v", p)
+	}
+	if tr := friend.must(200, "POST", "/api/v1/guest/sessions/"+sid+"/game-ticket", map[string]any{"nickname": "Kabir"}); tr["table"] != "T4" {
+		t.Fatalf("ticket %v", tr)
+	}
+	// Games off: the list stops offering it.
+	f.admin.must(200, "PATCH", "/api/v1/admin/settings", map[string]any{"settings": map[string]any{"games_enabled": false}})
+	if listed() {
+		t.Fatal("no PLAY GAME in the list when the admin turned games off")
+	}
+}
