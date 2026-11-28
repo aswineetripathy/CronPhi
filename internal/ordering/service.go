@@ -570,10 +570,13 @@ func (s *Service) GuestSessionView(ctx context.Context, outletID, sessionID, dev
 		}
 		out.Games.Enabled = st.GamesEnabled
 	}
-	if name, err := q.GetDeviceGuestName(ctx, dbgen.GetDeviceGuestNameParams{SessionID: &sessionID, GuestDeviceID: deviceID}); err == nil {
-		out.GuestName = name
-	} else if !db.IsNotFound(err) {
-		return GuestSession{}, err
+	if out.Games.Enabled {
+		// Only the game screen uses the name, so skip the query when games are off.
+		if name, err := q.GetDeviceGuestName(ctx, dbgen.GetDeviceGuestNameParams{SessionID: &sessionID, GuestDeviceID: deviceID}); err == nil {
+			out.GuestName = name
+		} else if !db.IsNotFound(err) {
+			return GuestSession{}, err
+		}
 	}
 	reqs, err := q.ListSessionOpenServiceRequests(ctx, sessionID)
 	if err != nil {
